@@ -17,3 +17,9 @@ export const fmtNum = (v, dec = 0) =>
   v === null || v === undefined || Number.isNaN(Number(v))
     ? '—'
     : Number(v).toLocaleString('es-EC', { maximumFractionDigits: dec });
+
+// Color estable por grupo: el mismo valor (ej. "Femenino") conserva su color aunque cambie su posición
+export const stableColor = (name, idx, order) => {
+  const k = order && order.length ? order.indexOf(name) : -1;
+  return colorFor(k >= 0 ? k : idx, name);
+};

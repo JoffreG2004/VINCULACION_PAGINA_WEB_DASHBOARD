@@ -11,15 +11,12 @@ import {
   Upload,
   Loader2,
   MousePointerClick,
-  Lightbulb,
-  Sparkles,
   LayoutGrid,
 } from 'lucide-react';
 import { useChartBuilder } from '../controllers/useChartBuilder';
-import { buildIdeas } from './builder/ideas';
-import { IdeasPanel } from './builder/IdeasPanel';
-import { BuilderPanel } from './builder/BuilderPanel';
 import { BoardPanel } from './builder/BoardPanel';
+import { SidebarChartConfig } from './builder/SidebarChartConfig';
+import { ChartView } from './builder/ChartView';
 import {
   ResponsiveContainer,
   BarChart,
@@ -57,13 +54,6 @@ const CHART_MENUS = [
   },
 ];
 
-const SHORT_TYPE_LABELS = {
-  numeric: 'Num',
-  categorical: 'Cat',
-  date: 'Fecha',
-  compound_ratio: 'Ratio',
-  text_id: 'Texto',
-};
 
 function CustomChartTooltip({ active, payload, label }) {
   if (!active || !payload || payload.length === 0) return null;
@@ -254,12 +244,13 @@ function DynamicChartRenderer({ chartData }) {
   );
 }
 
-// v3 · herramientas nuevas del dashboard
+// v3 · Mi tablero: gráficos guardados desde Gráfica Pastel / Barras / Tendencia
 const TOOL_MENUS = [
-  { id: 'ideas', kicker: 'PROPUESTAS', label: 'Ideas de análisis', icon: Lightbulb },
-  { id: 'builder', kicker: 'TIPO POWER BI', label: 'Crear gráfico', icon: Sparkles },
   { id: 'board', kicker: 'GUARDADOS', label: 'Mi tablero', icon: LayoutGrid },
 ];
+// Cada opción del menú usa un tipo de gráfico fijo; el resto se configura en la barra lateral
+const CHART_OF_MENU = { pie: 'donut', bar: 'bar', line: 'line' };
+const MENU_OF_CHART = { donut: 'pie', bar: 'bar', barh: 'bar', stacked: 'bar', line: 'line' };
 
 export function DashboardView({
   fileId,
@@ -272,39 +263,48 @@ export function DashboardView({
   chartData,
   isLoadingChart,
   chartError,
-  onSelectChartColumn,
   onResetToUpload,
 }) {
   const [exported, setExported] = useState(false);
   const chartWrapperRef = useRef(null);
 
-  // v3 · modo del área principal: ideas | builder | board | classic (gráficos originales)
-  const [mode, setMode] = useState('ideas');
-  const [showHelp, setShowHelp] = useState(false);
+  // v3 · modo del área principal: classic (pantalla limpia al entrar) | chart (3 opciones) | board (Mi tablero)
+  const [mode, setMode] = useState('classic');
   const [toast, setToast] = useState('');
   const builder = useChartBuilder({ fileId, groupedSelected });
   const notify = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3500);
   }, []);
-  const openIdea = useCallback((idea) => {
-    builder.loadConfig({ ...idea.config, title: idea.title, titleEdited: true, ideaTitle: true });
-    setMode('builder');
+  // Editar un gráfico guardado: se abre en su opción del menú lateral con su configuración
+  const editSaved = useCallback((item) => {
+    const menuId = MENU_OF_CHART[item.config.chart] || 'bar';
+    builder.loadConfig({ ...item.config, chart: CHART_OF_MENU[menuId] });
+    onToggleChartMenu(menuId);
+    setMode('chart');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [builder]);
-  const loadExample = useCallback(() => {
-    const ideas = buildIdeas(builder.groups);
-    const ex = ideas.find((i) => i.tag === 'Top 10') || ideas[0];
-    if (!ex) return notify('No hay columnas suficientes para el ejemplo.');
-    openIdea(ex);
-    notify('Ejemplo cargado: revisa los filtros a la izquierda.');
-  }, [builder.groups, openIdea, notify]);
-  // Al entrar al dashboard se muestran las Ideas; el menú de gráficos rápidos empieza cerrado
+  }, [builder, onToggleChartMenu]);
+  // Al entrar al dashboard la pantalla queda limpia y el menú de gráficos empieza cerrado
   useEffect(() => { onToggleChartMenu(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selectClassic = (target) => {
-    setMode('classic');
-    onSelectChartColumn(target);
+  // Abrir/cerrar Gráfica Pastel / Barras / Tendencia
+  const toggleOption = (menuId, isExpanded) => {
+    if (isExpanded) {
+      onToggleChartMenu(null);
+      setMode('classic');
+      return;
+    }
+    onToggleChartMenu(menuId);
+    setMode('chart');
+    const patch = { chart: CHART_OF_MENU[menuId] };
+    if (menuId === 'line') {
+      const cur = builder.colsByName[builder.config?.x];
+      if (!cur || cur.inferred_type !== 'date') {
+        const dateCol = builder.columns.find((c) => c.inferred_type === 'date');
+        if (dateCol) Object.assign(patch, { x: dateCol.name, top: 0, order: '' });
+      }
+    }
+    builder.update(patch);
   };
 
   const handleExportPng = () => {
@@ -355,7 +355,7 @@ export function DashboardView({
   return (
     <div className="flex-1 flex flex-col md:flex-row">
       {/* Sidebar Izquierdo */}
-      <aside className="w-full md:w-72 shrink-0 bg-white border-b md:border-b-0 md:border-r border-[#cfe0ed] flex flex-col justify-between p-5 md:min-h-[calc(100vh-4rem)]">
+      <aside className="w-full md:w-80 shrink-0 bg-white border-b md:border-b-0 md:border-r border-[#cfe0ed] flex flex-col justify-between p-5 md:min-h-[calc(100vh-4rem)]">
         <div>
           <div className="px-1">
             <h2 className="text-base font-bold text-[#10263c]">
@@ -367,7 +367,7 @@ export function DashboardView({
           </div>
 
           {/* v3 · herramientas tipo Power BI */}
-          <nav aria-label="Herramientas" className="mt-5 space-y-1.5 pb-4 border-b border-[#cfe0ed]">
+          <nav aria-label="Herramientas" className="mt-5 space-y-2">
             {TOOL_MENUS.map((tool) => {
               const Icon = tool.icon;
               const on = mode === tool.id;
@@ -387,8 +387,6 @@ export function DashboardView({
               );
             })}
           </nav>
-          <p className="mt-4 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#56748d]">Gráficos rápidos por columna</p>
-
           <nav aria-label="Menú de gráficos" className="mt-2 space-y-2">
             {CHART_MENUS.map((menu) => {
               const Icon = menu.icon;
@@ -398,9 +396,7 @@ export function DashboardView({
                 <div key={menu.id}>
                   <button
                     type="button"
-                    onClick={() =>
-                      onToggleChartMenu(isExpanded ? null : menu.id)
-                    }
+                    onClick={() => toggleOption(menu.id, isExpanded)}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors ${
                       isExpanded
                         ? 'bg-[#e6f0fa] border-l-4 border-[#1d5b90] text-[#1d5b90] rounded-r-lg'
@@ -443,50 +439,7 @@ export function DashboardView({
                     />
                   </button>
 
-                  {isExpanded && (
-                    <div className="mt-1.5 bg-white border border-[#c9dceb] rounded-xl p-2.5 max-h-72 overflow-y-auto custom-scrollbar space-y-2.5">
-                      {groupedSelected.map(({ sheet, columns }) => (
-                        <div key={`${menu.id}-${sheet}`}>
-                          <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#56748d] truncate">
-                            {sheet}
-                          </p>
-                          <ul className="space-y-1 mt-0.5">
-                            {columns.map((col) => {
-                              const isSelectedCol =
-                                selectedChartTarget?.chartType === menu.id &&
-                                selectedChartTarget?.sheetName === sheet &&
-                                selectedChartTarget?.column === col.name;
-
-                              return (
-                                <li key={`${menu.id}-${col.id}`}>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      selectClassic({
-                                        chartType: menu.id,
-                                        sheetName: sheet,
-                                        column: col.name,
-                                      })
-                                    }
-                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors ${
-                                      isSelectedCol
-                                        ? 'bg-[#e6f0fa] text-[#1d5b90] font-semibold'
-                                        : 'text-[#23415e] hover:bg-[#f4f8fc]'
-                                    }`}
-                                  >
-                                    <span className="truncate">{col.name}</span>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#f5f9fd] border border-[#cfe0ed] text-[#56748d] shrink-0">
-                                      {SHORT_TYPE_LABELS[col.inferred_type] || 'Col'}
-                                    </span>
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {isExpanded && <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} />}
                 </div>
               );
             })}
@@ -521,18 +474,15 @@ export function DashboardView({
 
       {/* Área Principal */}
       <div className="flex-1 bg-[#edf5fb] p-6 sm:p-8 overflow-y-auto">
-        <div className="max-w-6xl mx-auto">
+        <div className={mode === 'chart' ? 'max-w-[1500px] mx-auto' : 'max-w-6xl mx-auto'}>
+          {/* v3 · Gráfica Pastel / Barras / Tendencia: gráfico a todo el ancho */}
+          {mode === 'chart' && activeChartMenu && (
+            <ChartView builder={builder} onToast={notify}
+              menuLabel={(CHART_MENUS.find((m) => m.id === activeChartMenu) || {}).label || ''} />
+          )}
           {/* v3 · paneles nuevos */}
-          {mode === 'ideas' && (
-            <IdeasPanel fileId={fileId} groups={builder.groups} onOpen={openIdea}
-              onHelp={() => { setShowHelp(true); setMode('builder'); }} />
-          )}
-          {mode === 'builder' && (
-            <BuilderPanel builder={builder} showHelp={showHelp} setShowHelp={setShowHelp} onExample={loadExample} onToast={notify} />
-          )}
           {mode === 'board' && (
-            <BoardPanel board={builder.board} onRemove={builder.unpin} onGoIdeas={() => setMode('ideas')} onToast={notify}
-              onEdit={(item) => { builder.loadConfig(item.config); setMode('builder'); }} />
+            <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved} />
           )}
           {toast && (
             <div role="status" className="fixed right-6 bottom-6 z-50 bg-white border border-[#c9dceb] border-l-4 border-l-[#1d5b90] rounded-xl px-4 py-3 shadow-card text-sm text-[#10263c]">

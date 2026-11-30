@@ -16,7 +16,7 @@ Librerías de Python (backend):
 | pydantic | Validar las consultas |
 | pytest, httpx | Pruebas (opcional) |
 
-Librerías de la página (se instalan solas con `npm install`): react, recharts, lucide-react, vite, tailwindcss.
+Librerías de la página (se instalan solas con `npm install`): react, recharts, lucide-react, html-to-image (exportar PNG), vite, tailwindcss.
 
 ## Opción rápida
 

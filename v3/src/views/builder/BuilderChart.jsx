@@ -13,7 +13,7 @@ import {
   PieChart,
   Pie,
 } from 'recharts';
-import { CHART_COLORS, HEAT_RAMP, SINGLE_COLOR, colorFor, fmtNum } from './palette';
+import { CHART_COLORS, HEAT_RAMP, SINGLE_COLOR, fmtNum, stableColor } from './palette';
 
 /**
  * v3 · Dibuja el resultado del constructor (barras, apiladas, horizontales, líneas,
@@ -48,13 +48,13 @@ function TipBox({ active, payload, label, fv, multi }) {
   );
 }
 
-export function SeriesLegend({ result, chart }) {
+export function SeriesLegend({ result, chart, seriesOrder }) {
   if (!result || result.empty || result.series.length < 2 || chart === 'heatmap' || chart === 'table') return null;
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5 mb-2">
       {result.series.map((s, i) => (
         <li key={s.name} className="flex items-center gap-1.5 text-xs text-[#23415e]">
-          <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: colorFor(i, s.name) }} />
+          <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: stableColor(s.name, i, seriesOrder) }} />
           {s.name}
         </li>
       ))}
@@ -62,7 +62,7 @@ export function SeriesLegend({ result, chart }) {
   );
 }
 
-export function BuilderChart({ result, chart, compact = false, multicolor = true, animate = true }) {
+export function BuilderChart({ result, chart, compact = false, multicolor = true, animate = true, tall = false, seriesOrder, labelOrder }) {
   if (!result || result.empty || !result.labels?.length) {
     return (
       <div className={`flex items-center justify-center text-center text-sm text-[#56748d] ${compact ? 'h-[120px]' : 'min-h-[320px]'}`}>
@@ -81,7 +81,8 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
   });
   const single = S.length === 1;
   const paintByCategory = single && multicolor && rows.length <= CHART_COLORS.length;
-  const seriesColor = (j) => (single ? SINGLE_COLOR : colorFor(j, S[j].name));
+  const seriesColor = (j) => (single ? SINGLE_COLOR : stableColor(S[j].name, j, seriesOrder));
+  const labelColor = (name, i) => stableColor(name, i, labelOrder);
   const labelFmt = (v) => (v === null || v === undefined ? '' : fv(v));
   const tooltip = <Tooltip cursor={{ fill: '#f4f8fc' }} content={<TipBox fv={fv} multi={multi} />} />;
 
@@ -91,15 +92,15 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
   if (type === 'donut') {
     const vals = rows.map((r) => ({ name: r.name, value: r.s0 || 0 })).filter((r) => r.value > 0);
     const total = vals.reduce((a, b) => a + b.value, 0) || 1;
-    const h = compact ? 120 : 300;
+    const h = compact ? 120 : tall ? 380 : 300;
     return (
       <div className={compact ? '' : 'flex flex-col lg:flex-row items-center gap-6'}>
         <div className={`relative ${compact ? 'w-full' : 'w-full lg:w-1/2'}`} style={{ height: h }}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
-              <Pie data={vals} dataKey="value" nameKey="name" innerRadius={compact ? 30 : 75} outerRadius={compact ? 55 : 118}
+              <Pie data={vals} dataKey="value" nameKey="name" innerRadius={compact ? 30 : tall ? 100 : 75} outerRadius={compact ? 55 : tall ? 158 : 118}
                 paddingAngle={1.5} startAngle={90} endAngle={-270} stroke="#fff" strokeWidth={2} isAnimationActive={animate && !compact}>
-                {vals.map((v) => <Cell key={v.name} fill={colorFor(result.labels.indexOf(v.name), v.name)} />)}
+                {vals.map((v) => <Cell key={v.name} fill={labelColor(v.name, result.labels.indexOf(v.name))} />)}
               </Pie>
               {!compact && tooltip}
             </PieChart>
@@ -115,7 +116,7 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
           <div className="w-full lg:w-1/2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {vals.map((v) => (
               <div key={v.name} className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#f5f9fd] border border-[#cfe0ed]">
-                <span className="w-3 h-3 rounded-full shrink-0 mt-1" style={{ backgroundColor: colorFor(result.labels.indexOf(v.name), v.name) }} />
+                <span className="w-3 h-3 rounded-full shrink-0 mt-1" style={{ backgroundColor: labelColor(v.name, result.labels.indexOf(v.name)) }} />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#10263c] truncate">{v.name}</p>
                   <p className="text-xs text-[#56748d] mt-0.5">{fv(v.value)} · {fmtNum((v.value / total) * 100, 1)} %</p>
@@ -130,14 +131,14 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
 
   if (type === 'line') {
     return (
-      <ResponsiveContainer width="100%" height={compact ? 120 : 340}>
+      <ResponsiveContainer width="100%" height={compact ? 120 : tall ? 440 : 340}>
         <LineChart data={rows} margin={compact ? { top: 6, right: 6, left: 6, bottom: 6 } : { top: 20, right: 20, left: 0, bottom: 10 }}>
           {!compact && <CartesianGrid vertical={false} stroke="#cfe0ed" />}
           <XAxis dataKey="name" hide={compact} axisLine={{ stroke: '#cfe0ed' }} tickLine={false} tick={AXIS} />
           <YAxis hide={compact} axisLine={false} tickLine={false} tick={AXIS} />
           {!compact && tooltip}
           {S.map((s, j) => (
-            <Line key={s.name} type="monotone" dataKey={`s${j}`} name={s.name} stroke={seriesColor(j)} strokeWidth={2.5}
+            <Line key={`s${j}`} type="monotone" dataKey={`s${j}`} name={s.name} stroke={seriesColor(j)} strokeWidth={2.5}
               dot={compact ? false : { r: 3.5, fill: seriesColor(j) }} isAnimationActive={animate && !compact} connectNulls={false} />
           ))}
         </LineChart>
@@ -157,8 +158,8 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
             axisLine={false} tickLine={false} tick={{ ...AXIS, fill: '#10263c' }} tickFormatter={(v) => truncate(String(v), 26)} />
           {!compact && tooltip}
           {S.map((s, j) => (
-            <Bar key={s.name} dataKey={`s${j}`} name={s.name} fill={seriesColor(j)} radius={[0, 5, 5, 0]} maxBarSize={30} isAnimationActive={animate && !compact}>
-              {paintByCategory && rows.map((r, i) => <Cell key={r.name} fill={colorFor(i, r.name)} />)}
+            <Bar key={`s${j}`} dataKey={`s${j}`} name={s.name} fill={seriesColor(j)} radius={[0, 5, 5, 0]} maxBarSize={30} isAnimationActive={animate && !compact}>
+              {paintByCategory && rows.map((r, i) => <Cell key={r.name} fill={labelColor(r.name, i)} />)}
               {!compact && <LabelList dataKey={`s${j}`} position="right" formatter={labelFmt} fill="#10263c" fontSize={12} fontWeight={600} />}
             </Bar>
           ))}
@@ -172,7 +173,7 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
   const rotate = rows.length > 8 || rows.some((r) => r.name.length > 10);
   const showLabels = !compact && !stacked && rows.length * S.length <= 30;
   return (
-    <ResponsiveContainer width="100%" height={compact ? 120 : 360}>
+    <ResponsiveContainer width="100%" height={compact ? 120 : tall ? 460 : 360}>
       <BarChart data={rows} margin={compact ? { top: 4, right: 4, left: 4, bottom: 4 } : { top: 24, right: 16, left: 0, bottom: 8 }}>
         {!compact && <CartesianGrid vertical={false} stroke="#cfe0ed" />}
         <XAxis dataKey="name" hide={compact} interval={0} height={rotate ? 80 : 36} angle={rotate ? -35 : 0}
@@ -181,10 +182,10 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
         <YAxis hide={compact} axisLine={false} tickLine={false} tick={AXIS} />
         {!compact && tooltip}
         {S.map((s, j) => (
-          <Bar key={s.name} dataKey={`s${j}`} name={s.name} stackId={stacked ? 'a' : undefined} fill={seriesColor(j)}
+          <Bar key={`s${j}`} dataKey={`s${j}`} name={s.name} stackId={stacked ? 'a' : undefined} fill={seriesColor(j)}
             radius={stacked ? 0 : [5, 5, 0, 0]} maxBarSize={56} stroke={stacked ? '#fff' : undefined} strokeWidth={stacked ? 1 : 0}
             isAnimationActive={animate && !compact}>
-            {paintByCategory && rows.map((r, i) => <Cell key={r.name} fill={colorFor(i, r.name)} />)}
+            {paintByCategory && rows.map((r, i) => <Cell key={r.name} fill={labelColor(r.name, i)} />)}
             {showLabels && <LabelList dataKey={`s${j}`} position="top" formatter={labelFmt} fill="#10263c" fontSize={S.length > 2 ? 10 : 12} fontWeight={600} />}
           </Bar>
         ))}

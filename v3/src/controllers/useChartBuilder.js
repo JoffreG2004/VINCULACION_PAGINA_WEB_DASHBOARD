@@ -151,6 +151,9 @@ export function useChartBuilder({ fileId, groupedSelected }) {
   );
   const colsByName = useMemo(() => Object.fromEntries(columns.map((c) => [c.name, c])), [columns]);
   const title = config ? (config.titleEdited ? config.title : autoTitle(config, colsByName)) : '';
+  // Orden fijo de valores para que cada grupo conserve su color en todos los gráficos
+  const seriesOrder = config ? colsByName[config.series]?.values : undefined;
+  const labelOrder = config ? colsByName[config.x]?.values : undefined;
   const subtitle = config
     ? (() => {
         const fd = describeFilters(config.filters, colsByName);
@@ -255,14 +258,14 @@ export function useChartBuilder({ fileId, groupedSelected }) {
 
   const pin = useCallback(() => {
     if (!result || result.empty) return false;
-    setBoard((prev) => [...prev, { id: Date.now(), config: { ...config, title, titleEdited: true }, result, title, subtitle }]);
+    setBoard((prev) => [...prev, { id: Date.now(), config: { ...config, title, titleEdited: true }, result, title, subtitle, seriesOrder, labelOrder }]);
     return true;
-  }, [config, result, title, subtitle]);
+  }, [config, result, title, subtitle, seriesOrder, labelOrder]);
 
   const unpin = useCallback((id) => setBoard((prev) => prev.filter((b) => b.id !== id)), []);
 
   return {
     groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter,
-    loadConfig, result, loading, error, title, subtitle, board, pin, unpin,
+    loadConfig, result, loading, error, title, subtitle, board, pin, unpin, seriesOrder, labelOrder,
   };
 }
