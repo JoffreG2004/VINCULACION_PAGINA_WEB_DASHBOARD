@@ -205,6 +205,28 @@ export function useColumnSelection() {
     [selectedColumns]
   );
 
+  // v6 · una hoja que tenía todas sus columnas ocultas aparece al habilitar una
+  const revealSheets = useCallback((added, hiddenSheets) => {
+    const bySheet = Object.fromEntries(hiddenSheets.map((s) => [s.sheet_name, s]));
+    const names = [...new Set(added.map((c) => c.sheet))];
+    setSheetOrder((prev) => [...prev, ...names.filter((n) => !prev.includes(n))]);
+    setSheetMetaByName((prev) => {
+      const meta = { ...prev };
+      names.forEach((n) => {
+        if (!meta[n] && bySheet[n]) {
+          meta[n] = {
+            header_row: bySheet[n].header_row,
+            total_rows: bySheet[n].total_rows,
+            is_possible_summary_sheet: bySheet[n].is_possible_summary_sheet,
+            warnings: bySheet[n].warnings || [],
+          };
+        }
+      });
+      return meta;
+    });
+    setOpenAvailableSheets((prev) => ({ ...prev, ...Object.fromEntries(names.map((n) => [n, true])) }));
+  }, []);
+
   // v6 · columnas ocultas que el usuario habilita o vuelve a ocultar.
   // Devuelve los nombres que salieron de la selección.
   const applyHiddenColumns = useCallback(
@@ -213,30 +235,28 @@ export function useColumnSelection() {
       const added = next.available.filter((c) => c.enabledByUser && !availableColumns.some((a) => a.id === c.id));
       setAvailableColumns(next.available);
       setSelectedColumns(next.selected);
-      if (added.length > 0) {
-        const bySheet = Object.fromEntries(hiddenSheets.map((s) => [s.sheet_name, s]));
-        const names = [...new Set(added.map((c) => c.sheet))];
-        // Una hoja que tenía todas sus columnas ocultas aparece al habilitar una
-        setSheetOrder((prev) => [...prev, ...names.filter((n) => !prev.includes(n))]);
-        setSheetMetaByName((prev) => {
-          const meta = { ...prev };
-          names.forEach((n) => {
-            if (!meta[n] && bySheet[n]) {
-              meta[n] = {
-                header_row: bySheet[n].header_row,
-                total_rows: bySheet[n].total_rows,
-                is_possible_summary_sheet: bySheet[n].is_possible_summary_sheet,
-                warnings: bySheet[n].warnings || [],
-              };
-            }
-          });
-          return meta;
-        });
-        setOpenAvailableSheets((prev) => ({ ...prev, ...Object.fromEntries(names.map((n) => [n, true])) }));
-      }
+      if (added.length > 0) revealSheets(added, hiddenSheets);
       return next.removedFromSelection;
     },
-    [availableColumns, selectedColumns]
+    [availableColumns, selectedColumns, revealSheets]
+  );
+
+  // v6 · arrancar con columnas ya elegidas: al retomar un análisis o al volver a
+  // cargar el archivo de un tablero guardado. Las que no existan se ignoran.
+  const restoreSelection = useCallback(
+    (sheets, hiddenSheets, selectedIds) => {
+      initFromUpload(sheets);
+      const all = sheets.flatMap((s) => s.columns.map((c) => ({ ...c, checked: false })));
+      const merged = reconcileColumns(all, [], hiddenSheets || []).available;
+      const wanted = new Set(selectedIds);
+      const selected = merged.filter((c) => wanted.has(c.id));
+      setAvailableColumns(merged.filter((c) => !wanted.has(c.id)));
+      setSelectedColumns(selected);
+      setOpenSelectedSheets(Object.fromEntries(selected.map((c) => [c.sheet, true])));
+      const added = merged.filter((c) => c.enabledByUser);
+      if (added.length > 0) revealSheets(added, hiddenSheets);
+    },
+    [initFromUpload, revealSheets]
   );
 
   const filteredAvailableColumns = useMemo(() => {
@@ -309,6 +329,7 @@ export function useColumnSelection() {
     moveIdsToSelected,
     moveIdsToAvailable,
     applyHiddenColumns,
+    restoreSelection,
     checkedAvailableCount,
     checkedSelectedCount,
     selectedSheetsCount,

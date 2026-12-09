@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { useWizardController } from '../controllers/useWizardController';
 import { useColumnSelection } from '../controllers/useColumnSelection';
 import { useHiddenColumns } from '../controllers/useHiddenColumns';
-import { closeSession } from '../services/excelApi';
+import { closeSession, fetchHiddenColumns, fetchSessionSummary } from '../services/excelApi';
+import { enabledColumns } from '../controllers/hiddenColumns';
+import { browserStorage, columnsToSelect, countUnavailable, writeSaved } from '../controllers/savedBoards';
+import { SavedBoardNotice } from './SavedBoardNotice';
 import { UploadView } from './UploadView';
 import { SelectColumnsView } from './SelectColumnsView';
 import { PreviewDataView } from './PreviewDataView';
@@ -16,8 +19,10 @@ import { DashboardView } from './DashboardView';
  *
  * onStatus(id, {...}) informa a la barra de pestañas lo que necesita mostrar.
  * expired: la sesión de este análisis ya no existe en el servidor.
+ * initialSaved: su «Mi tablero» guardado en el navegador al abrir la app
+ *   (solo configuración de gráficos). customName: nombre que le puso el usuario.
  */
-export function AnalysisWorkspace({ id, expired = false, onStatus }) {
+export function AnalysisWorkspace({ id, expired = false, customName = '', initialSaved = null, onStatus }) {
   const wizard = useWizardController();
   const columnSelection = useColumnSelection();
   const hiddenColumns = useHiddenColumns({
@@ -26,14 +31,83 @@ export function AnalysisWorkspace({ id, expired = false, onStatus }) {
   });
 
   const fileName = wizard.fileInfo?.name || '';
+
+  // --- «Mi tablero» guardado en el navegador (solo configuración) ---
+  const [savedCharts, setSavedCharts] = useState(() => initialSaved?.charts || []);
+  // Archivo y columnas del tablero: los del último Dashboard de este análisis
+  const [savedFile, setSavedFile] = useState(() => ({
+    fileId: initialSaved?.fileId || '',
+    fileName: initialSaved?.fileName || '',
+    selected: initialSaved?.selected || [],
+  }));
+  const selectedIds = useMemo(
+    () => columnSelection.selectedColumns.map((c) => c.id),
+    [columnSelection.selectedColumns]
+  );
+  // Gráficos guardados que el archivo cargado no puede recuperar (le faltan columnas)
+  const unavailable = useMemo(() => {
+    if (!wizard.fileId || savedCharts.length === 0) return 0;
+    const inFile = new Set([...columnSelection.availableColumns, ...columnSelection.selectedColumns].map((c) => c.id));
+    return countUnavailable(savedCharts, inFile);
+  }, [wizard.fileId, savedCharts, columnSelection.availableColumns, columnSelection.selectedColumns]);
+
+  // El tablero sigue al archivo en uso, salvo que ninguno de sus gráficos sea de él
+  const foreignBoard = savedCharts.length > 0 && unavailable === savedCharts.length;
+  if (
+    wizard.currentStep === 4 && wizard.fileId && !foreignBoard
+    && (savedFile.fileId !== wizard.fileId || savedFile.selected !== selectedIds)
+  ) {
+    setSavedFile({ fileId: wizard.fileId, fileName, selected: selectedIds });
+  }
+  useEffect(() => {
+    writeSaved(
+      browserStorage(),
+      id,
+      savedCharts.length > 0 ? { name: customName, ...savedFile, charts: savedCharts } : null
+    );
+  }, [id, customName, savedCharts, savedFile]);
+
+  // Columnas ocultas por defecto que están habilitadas: sus gráficos no se guardan
+  const protectedIds = useMemo(
+    () => new Set(enabledColumns(hiddenColumns.sheets || []).map((c) => c.id)),
+    [hiddenColumns.sheets]
+  );
+
+  // Al abrir la app: si la sesión del archivo sigue viva, el análisis se retoma
+  // en el Dashboard sin volver a subir nada. Si expiró, se queda en el Paso 1.
+  const [resuming, setResuming] = useState(() => !!initialSaved?.fileId);
+  useEffect(() => {
+    if (!initialSaved?.fileId) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const summary = await fetchSessionSummary(initialSaved.fileId);
+        if (!alive || !summary) return;
+        const hidden = await fetchHiddenColumns(initialSaved.fileId).catch(() => null);
+        if (!alive) return;
+        wizard.restoreSession(summary);
+        columnSelection.restoreSelection(summary.sheets, hidden?.sheets || [], columnsToSelect(initialSaved));
+        wizard.goToStep(4);
+      } catch {
+        // Sin conexión con el servidor el análisis empieza en el Paso 1
+      } finally {
+        if (alive) setResuming(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     onStatus?.(id, {
       fileId: wizard.fileId,
       fileName,
       step: wizard.currentStep,
       identityVisible: hiddenColumns.identityVisible,
+      savedCharts: savedCharts.length,
     });
-  }, [id, onStatus, wizard.fileId, fileName, wizard.currentStep, hiddenColumns.identityVisible]);
+  }, [id, onStatus, wizard.fileId, fileName, wizard.currentStep, hiddenColumns.identityVisible, savedCharts.length]);
 
   // Al dejar un archivo (cargar otro) su sesión anterior se libera en el servidor
   const previousFileId = useRef(null);
@@ -42,8 +116,12 @@ export function AnalysisWorkspace({ id, expired = false, onStatus }) {
     previousFileId.current = wizard.fileId;
   }, [wizard.fileId]);
 
+  // Con un tablero guardado, al cargar el archivo quedan elegidas las columnas que usa
   const onFileUpload = (file) => {
-    wizard.handleFileUpload(file, columnSelection.initFromUpload);
+    wizard.handleFileUpload(file, (sheets) => {
+      if (savedCharts.length === 0) columnSelection.initFromUpload(sheets);
+      else columnSelection.restoreSelection(sheets, [], columnsToSelect({ ...savedFile, charts: savedCharts }));
+    });
   };
 
   const onNextFromColumns = () => {
@@ -71,7 +149,24 @@ export function AnalysisWorkspace({ id, expired = false, onStatus }) {
         </div>
       )}
 
-      {wizard.currentStep === 1 && (
+      {!resuming && savedCharts.length > 0 && wizard.currentStep < 4 && (
+        <SavedBoardNotice
+          charts={savedCharts}
+          fileName={savedFile.fileName}
+          hasFile={!!wizard.fileId}
+          unavailable={unavailable}
+          onClear={() => setSavedCharts([])}
+        />
+      )}
+
+      {resuming && (
+        <div role="status" className="flex-1 flex items-center justify-center gap-2 py-24 text-sm text-[#56748d]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#1d5b90]" aria-hidden="true" />
+          Recuperando tu análisis…
+        </div>
+      )}
+
+      {!resuming && wizard.currentStep === 1 && (
         <UploadView
           onFileUpload={onFileUpload}
           isUploading={wizard.isUploading}
@@ -116,6 +211,9 @@ export function AnalysisWorkspace({ id, expired = false, onStatus }) {
           chartError={wizard.chartError}
           onSelectChartColumn={wizard.selectChartColumn}
           onResetToUpload={wizard.resetToUpload}
+          savedCharts={savedCharts}
+          onSavedChartsChange={setSavedCharts}
+          protectedIds={protectedIds}
         />
       )}
     </>

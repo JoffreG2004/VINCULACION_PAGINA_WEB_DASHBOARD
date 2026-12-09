@@ -82,3 +82,39 @@ def test_consultar_el_estado_no_renueva_el_tiempo_de_vida():
     sesion.created_at -= 1801                                   # ya pasó el tiempo de vida
     assert _estado(fid) == {"active": False}
     assert _conteo(fid).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Retomar un análisis cuya sesión sigue viva (sin volver a subir el archivo)
+# --------------------------------------------------------------------------- #
+def _resumen(file_id: str):
+    return client.get(f"/api/excel/session/{file_id}/summary")
+
+
+def test_el_resumen_de_una_sesion_viva_es_igual_al_de_la_carga():
+    carga = _subir(_excel_mixto())
+    r = _resumen(carga["file_id"])
+    assert r.status_code == 200
+    assert r.json() == carga
+
+
+def test_el_resumen_no_cambia_al_habilitar_columnas_ocultas():
+    """Lo habilitado se consulta aparte: el resumen sigue siendo el de la carga
+    y no trae la descripción ni los valores de esas columnas."""
+    carga = _subir(_excel_mixto())
+    fid = carga["file_id"]
+    estado = _ocultas(fid).json()
+    ids = [c["id"] for s in estado["sheets"] for c in s["columns"]]
+    assert ids
+    cambios = [{"column_id": i, "visible": True} for i in ids]
+    r = client.post("/api/excel/hidden-columns", json={"file_id": fid, "changes": cambios, "confirm_identity": True})
+    assert r.status_code == 200 and r.json()["enabled_count"] == len(ids)
+    assert _resumen(fid).json() == carga
+
+
+def test_el_resumen_de_una_sesion_expirada_responde_404():
+    fid = _subir(_excel_mixto())["file_id"]
+    client.delete(f"/api/excel/session/{fid}")
+    r = _resumen(fid)
+    assert r.status_code == 404 and r.json()["detail"] == SESION_EXPIRADA
+    assert _resumen("no-existe").status_code == 404

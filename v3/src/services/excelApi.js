@@ -33,6 +33,16 @@ export async function fetchSessionStatus(fileId) {
   return response.json();
 }
 
+/** Resumen de un archivo cuya sesión sigue viva (el mismo de la carga), o null si ya expiró. */
+export async function fetchSessionSummary(fileId) {
+  const response = await fetch(`${API_BASE_URL}/api/excel/session/${encodeURIComponent(fileId)}/summary`);
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
 /** Libera la sesión de un archivo al cerrar su análisis. Si falla, expira sola. */
 export function closeSession(fileId) {
   if (!fileId) return Promise.resolve();

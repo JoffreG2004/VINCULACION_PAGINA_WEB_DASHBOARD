@@ -17,6 +17,7 @@ function newTab(number) {
     step: 1,
     identityVisible: 0,   // columnas que identifican a personas visibles ahora
     expired: false,       // su sesión en el servidor ya no existe
+    savedCharts: 0,       // gráficos de su «Mi tablero» guardados en el navegador
   };
 }
 
@@ -25,13 +26,50 @@ export const NEW_ANALYSIS_ID = 'nuevo-analisis';
 export const tabDomId = (id) => `analisis-pestana-${id}`;
 export const panelDomId = (id) => `analisis-panel-${id}`;
 
-export function initialTabs() {
-  return { tabs: [newTab(1)], activeId: 'a1', nextNumber: 2 };
+/**
+ * Pestañas al abrir la app. Sin nada guardado hay un análisis vacío. Si hay
+ * tableros guardados en el navegador ({ [id]: { name, charts } }), vuelve una
+ * pestaña por cada uno, con su mismo identificador y su nombre.
+ */
+export function initialTabs(saved = {}) {
+  const numbers = Object.keys(saved || {})
+    .map((id) => Number(String(id).slice(1)))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .sort((a, b) => a - b)
+    .slice(0, MAX_ANALYSES);
+  if (numbers.length === 0) return { tabs: [newTab(1)], activeId: 'a1', nextNumber: 2 };
+  const tabs = numbers.map((n) => {
+    const record = saved[`a${n}`];
+    const name = String(record.name || '').trim().slice(0, MAX_NAME_LENGTH);
+    return { ...newTab(n), ...(name ? { name, renamed: true } : {}), savedCharts: (record.charts || []).length };
+  });
+  return { tabs, activeId: tabs[0].id, nextNumber: numbers[numbers.length - 1] + 1 };
+}
+
+/** Cerrar pide confirmación si hay algo que perder: un archivo cargado o gráficos guardados. */
+export function needsCloseConfirmation(tab) {
+  return !!tab.fileId || tab.savedCharts > 0;
 }
 
 /** Nombre que se muestra: el del usuario, o el del archivo cargado, o «Análisis N». */
 export function tabLabel(tab) {
   return tab.renamed ? tab.name : tab.fileName || tab.name;
+}
+
+/** El único análisis, si está vacío, no se puede cerrar: no habría nada que cerrar. */
+export function canClose(tabs, tab) {
+  return tabs.length > 1 || !!tab.fileId || tab.savedCharts > 0;
+}
+
+/**
+ * Clases del panel de un análisis. El que no se ve sigue montado y conserva su
+ * ancho (fuera del flujo y sin altura), para que sus gráficos no se queden sin
+ * tamaño mientras está oculto.
+ */
+export function panelClassName(isActive) {
+  return isActive
+    ? 'flex-1 flex flex-col'
+    : 'absolute inset-x-0 top-0 h-0 overflow-hidden invisible flex flex-col';
 }
 
 export function canAdd(state) {

@@ -1,0 +1,142 @@
+import { missingColumns } from './hiddenColumns';
+
+/**
+ * v6 · «Mi tablero» que no se pierde al recargar. Reglas puras.
+ *
+ * En el navegador se guarda únicamente la CONFIGURACIÓN de cada gráfico (hoja,
+ * columnas, medida, filtros, título y tipo), por análisis. Nunca filas ni
+ * resultados: al volver, los gráficos se recalculan con el archivo cargado.
+ *
+ * Un gráfico que usa una columna oculta por defecto (habilitada por el usuario)
+ * no se guarda: sus filtros podrían contener datos personales.
+ */
+
+export const STORAGE_KEY = 'dashboard-medico.tableros.v1';
+const MAX_CHARTS = 60;
+
+const text = (v, max = 200) => (v === undefined || v === null ? '' : String(v).slice(0, max));
+
+/** Solo los campos de configuración; cualquier otro (resultados, filas) se descarta. */
+export function sanitizeConfig(config = {}) {
+  return {
+    sheet_name: text(config.sheet_name),
+    chart: text(config.chart, 20),
+    x: text(config.x),
+    y: text(config.y) || 'count',
+    agg: text(config.agg, 20) || 'mean',
+    series: text(config.series),
+    top: Number(config.top) || 0,
+    order: text(config.order, 20),
+    pct: !!config.pct,
+    filters: (Array.isArray(config.filters) ? config.filters : []).slice(0, 10).map((f) => ({
+      col: text(f.col),
+      op: text(f.op, 20),
+      values: (Array.isArray(f.values) ? f.values : []).map((v) => text(v)),
+      value: text(f.value),
+      value2: text(f.value2),
+    })),
+  };
+}
+
+/** Lo que se guarda de un gráfico del tablero. */
+export function chartRecord(item) {
+  return { id: item.id, title: text(item.title, 300), config: sanitizeConfig(item.config) };
+}
+
+const columnId = (sheet, name) => `${sheet}::${name}`;
+
+/** Identificadores (hoja::columna) de las columnas que usa un gráfico. */
+export function usedColumnIds(config) {
+  return missingColumns(config, []).map((name) => columnId(config.sheet_name, name));
+}
+
+/** ¿Usa alguna columna oculta por defecto? Entonces no se guarda en el navegador. */
+export function usesProtectedColumn(config, protectedIds) {
+  return usedColumnIds(config).some((id) => protectedIds.has(id));
+}
+
+/**
+ * ¿Se puede recuperar el gráfico con las columnas elegidas ahora?
+ * Devuelve '' si se puede, o el motivo en lenguaje simple.
+ * groups: [{ sheet, columns: [{ name }] }] (las del constructor de gráficos).
+ */
+export function restoreProblem(config, groups = []) {
+  const group = groups.find((g) => g.sheet === config.sheet_name);
+  if (!group) return `La hoja «${config.sheet_name}» no está en el archivo cargado o no tiene columnas elegidas.`;
+  const missing = missingColumns(config, group.columns.map((c) => c.name));
+  if (missing.length === 0) return '';
+  const list = missing.map((n) => `«${n}»`).join(', ');
+  return missing.length === 1
+    ? `Falta la columna ${list}: no está en el archivo cargado o no la elegiste en el Paso 2.`
+    : `Faltan las columnas ${list}: no están en el archivo cargado o no las elegiste en el Paso 2.`;
+}
+
+/** Cuántos gráficos guardados usan columnas que el archivo cargado no tiene. */
+export function countUnavailable(charts = [], fileColumnIds = new Set()) {
+  return charts.filter((c) => usedColumnIds(c.config).some((id) => !fileColumnIds.has(id))).length;
+}
+
+/** Columnas del Paso 2 que conviene dejar elegidas para recuperar el tablero. */
+export function columnsToSelect(saved) {
+  if (!saved) return [];
+  const fromCharts = (saved.charts || []).flatMap((c) => usedColumnIds(c.config));
+  return [...new Set([...(saved.selected || []), ...fromCharts])];
+}
+
+// --- Lectura y escritura en el navegador ---------------------------------- //
+
+function cleanRecord(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.charts)) return null;
+  const charts = raw.charts
+    .filter((c) => c && typeof c === 'object' && c.config)
+    .slice(0, MAX_CHARTS)
+    .map((c, i) => ({ id: Number(c.id) || i + 1, title: text(c.title, 300), config: sanitizeConfig(c.config) }));
+  if (charts.length === 0) return null;
+  return {
+    name: text(raw.name, 40),
+    fileId: text(raw.fileId, 64),
+    fileName: text(raw.fileName, 255),
+    selected: (Array.isArray(raw.selected) ? raw.selected : []).slice(0, 2000).map((s) => text(s, 500)),
+    charts,
+  };
+}
+
+/** Todos los tableros guardados: { [idDeAnálisis]: registro }. Ante cualquier error, vacío. */
+export function readSaved(storage) {
+  try {
+    const parsed = JSON.parse(storage.getItem(STORAGE_KEY) || 'null');
+    if (!parsed || parsed.version !== 1 || typeof parsed.analyses !== 'object') return {};
+    const out = {};
+    Object.entries(parsed.analyses).forEach(([id, raw]) => {
+      const record = /^a\d+$/.test(id) ? cleanRecord(raw) : null;
+      if (record) out[id] = record;
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Guarda el tablero de un análisis. Sin gráficos (o con null) lo borra. */
+export function writeSaved(storage, analysisId, record) {
+  try {
+    const analyses = readSaved(storage);
+    const clean = cleanRecord(record);
+    if (clean) analyses[analysisId] = clean;
+    else delete analyses[analysisId];
+    if (Object.keys(analyses).length === 0) storage.removeItem(STORAGE_KEY);
+    else storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, analyses }));
+    return true;
+  } catch {
+    return false; // sin almacenamiento disponible la app sigue funcionando, solo no recuerda
+  }
+}
+
+/** El almacenamiento del navegador, o null si no se puede usar. */
+export function browserStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}

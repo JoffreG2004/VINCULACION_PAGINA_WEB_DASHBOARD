@@ -357,6 +357,59 @@ async def session_status(file_id: str) -> SessionStatusResponse:
     return SessionStatusResponse(active=session_store.exists(file_id))
 
 
+@router.get("/session/{file_id}/summary", response_model=UploadResponse)
+async def session_summary(file_id: str) -> UploadResponse:
+    """v6 · Resumen de un archivo cuya sesión sigue viva, igual al que devolvió su
+    carga: sirve para retomar el análisis sin volver a subir el Excel. Las
+    columnas ocultas por defecto no se incluyen aunque estén habilitadas; su
+    estado se consulta en `/hidden-columns`."""
+    session = session_store.get(file_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
+        )
+    by_name = {**session.pending_sheets, **session.sheets}
+    all_sheets = [by_name[n] for n in (session.all_sheet_order or list(by_name)) if n in by_name]
+    sheets_meta: list[SheetMeta] = []
+    hidden_detail: list[HiddenSheetColumns] = []
+    for sheet in all_sheets:
+        if sheet.hidden:
+            hidden_detail.append(
+                HiddenSheetColumns(
+                    sheet_name=sheet.sheet_name,
+                    columns=[HiddenColumn(name=h.name, reason=h.reason) for h in sheet.hidden.values()],
+                )
+            )
+        from_hidden = {c for h in sheet.hidden.values() for c in h.columns}
+        columns = [c for c in sheet.columns_order if c not in from_hidden]
+        if not columns:
+            continue
+        sheets_meta.append(
+            SheetMeta(
+                sheet_name=sheet.sheet_name,
+                header_row=sheet.header_row,
+                total_rows=len(sheet.raw_rows),
+                is_possible_summary_sheet=sheet.is_possible_summary_sheet,
+                warnings=list(sheet.warnings),
+                columns=[ColumnMeta(**sheet.columns_meta[c]) for c in columns],
+            )
+        )
+    total_records = sum(s.total_rows for s in sheets_meta if not s.is_possible_summary_sheet)
+    if total_records == 0:
+        total_records = sum(s.total_rows for s in sheets_meta)
+    return UploadResponse(
+        file_id=session.file_id,
+        file_name=session.file_name,
+        total_sheets=len(sheets_meta),
+        total_columns=sum(len(s.columns) for s in sheets_meta),
+        total_records=total_records,
+        sheets=sheets_meta,
+        hidden_columns=sum(len(s.columns) for s in hidden_detail),
+        hidden_columns_detail=hidden_detail,
+    )
+
+
 @router.delete("/session/{file_id}", status_code=204)
 async def close_session(file_id: str) -> Response:
     """v6 · Libera la sesión en memoria de un archivo (al cerrar su análisis).

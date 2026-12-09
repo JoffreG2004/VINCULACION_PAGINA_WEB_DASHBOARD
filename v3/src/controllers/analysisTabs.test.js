@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ANALYSES, activeTab, canAdd, initialTabs, tabLabel, tabsReducer } from './analysisTabs';
+import {
+  MAX_ANALYSES, activeTab, canAdd, canClose, initialTabs, panelClassName, tabLabel, tabsReducer,
+} from './analysisTabs';
 
 const run = (actions, state = initialTabs()) => actions.reduce(tabsReducer, state);
 const add = { type: 'add' };
@@ -60,6 +62,24 @@ describe('cerrar un análisis', () => {
     const s = run([{ type: 'status', id: 'a1', patch: { fileId: 'f1', fileName: 'uno.xlsx', step: 3 } }, { type: 'close', id: 'a1' }]);
     expect(s.tabs).toHaveLength(1);
     expect(activeTab(s)).toMatchObject({ id: 'a2', fileId: null, fileName: '', step: 1 });
+  });
+});
+
+describe('barra con un solo análisis', () => {
+  it('el único análisis vacío no se puede cerrar; con archivo o con más pestañas, sí', () => {
+    const uno = initialTabs();
+    expect(canClose(uno.tabs, uno.tabs[0])).toBe(false);
+    const conArchivo = run([{ type: 'status', id: 'a1', patch: { fileId: 'f1' } }]);
+    expect(canClose(conArchivo.tabs, conArchivo.tabs[0])).toBe(true);
+    const dos = run([add]);
+    expect(dos.tabs.every((t) => canClose(dos.tabs, t))).toBe(true);
+  });
+
+  it('el panel oculto sigue montado con su ancho: no usa display none', () => {
+    expect(panelClassName(true)).toBe('flex-1 flex flex-col');
+    const oculto = panelClassName(false).split(' ');
+    expect(oculto).toEqual(expect.arrayContaining(['absolute', 'inset-x-0', 'h-0', 'overflow-hidden', 'invisible']));
+    expect(oculto).not.toContain('hidden');
   });
 });
 

@@ -281,9 +281,15 @@ export function useChartBuilder({ fileId, groupedSelected }) {
   }, [config, result, title, subtitle, seriesOrder, labelOrder]);
 
   const unpin = useCallback((id) => setBoard((prev) => prev.filter((b) => b.id !== id)), []);
+  // v6 · gráficos recuperados de lo guardado (van primero) y vaciar el tablero
+  const restoreBoard = useCallback((items) => {
+    if (items.length > 0) setBoard((prev) => [...items, ...prev]);
+  }, []);
+  const clearBoard = useCallback(() => setBoard([]), []);
 
   return {
     groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter,
-    loadConfig, result, loading, error, title, subtitle, board, pin, unpin, seriesOrder, labelOrder, notice,
+    loadConfig, result, loading, error, title, subtitle, board, pin, unpin, restoreBoard, clearBoard,
+    seriesOrder, labelOrder, notice,
   };
 }

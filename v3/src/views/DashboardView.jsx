@@ -14,6 +14,7 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import { useChartBuilder } from '../controllers/useChartBuilder';
+import { useSavedBoard } from '../controllers/useSavedBoard';
 import { BoardPanel } from './builder/BoardPanel';
 import { SidebarChartConfig } from './builder/SidebarChartConfig';
 import { ChartView } from './builder/ChartView';
@@ -252,6 +253,8 @@ const TOOL_MENUS = [
 const CHART_OF_MENU = { pie: 'donut', bar: 'bar', line: 'line' };
 const MENU_OF_CHART = { donut: 'pie', bar: 'bar', barh: 'bar', stacked: 'bar', line: 'line' };
 
+const NO_PROTECTED = new Set();
+
 export function DashboardView({
   fileId,
   fileInfo,
@@ -264,14 +267,21 @@ export function DashboardView({
   isLoadingChart,
   chartError,
   onResetToUpload,
+  savedCharts,
+  onSavedChartsChange,
+  protectedIds,
 }) {
   const [exported, setExported] = useState(false);
   const chartWrapperRef = useRef(null);
 
   // v3 · modo del área principal: classic (pantalla limpia al entrar) | chart (3 opciones) | board (Mi tablero)
-  const [mode, setMode] = useState('classic');
+  // v6 · con gráficos guardados por recuperar se entra directo a «Mi tablero»
+  const [mode, setMode] = useState(() => (savedCharts?.length > 0 ? 'board' : 'classic'));
   const [toast, setToast] = useState('');
   const builder = useChartBuilder({ fileId, groupedSelected });
+  const savedBoard = useSavedBoard({
+    fileId, builder, saved: savedCharts, protectedIds: protectedIds || NO_PROTECTED, onChange: onSavedChartsChange,
+  });
   const notify = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3500);
@@ -482,7 +492,8 @@ export function DashboardView({
           )}
           {/* v3 · paneles nuevos */}
           {mode === 'board' && (
-            <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved} />
+            <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved}
+              saved={savedBoard} />
           )}
           {toast && (
             <div role="status" className="fixed right-6 bottom-6 z-50 bg-white border border-[#c9dceb] border-l-4 border-l-[#1d5b90] rounded-xl px-4 py-3 shadow-card text-sm text-[#10263c]">

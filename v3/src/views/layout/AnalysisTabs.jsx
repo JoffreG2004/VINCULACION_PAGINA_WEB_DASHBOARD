@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { AlertCircle, Eye, Pencil, Plus, X } from 'lucide-react';
-import { MAX_ANALYSES, NEW_ANALYSIS_ID, panelDomId, tabDomId, tabLabel } from '../../controllers/analysisTabs';
+import { MAX_ANALYSES, NEW_ANALYSIS_ID, canClose, panelDomId, tabDomId, tabLabel } from '../../controllers/analysisTabs';
 
 /**
  * v6 · Barra de pestañas de los análisis abiertos. Cada pestaña es un análisis
@@ -14,7 +14,7 @@ const LIMIT_REASON = `Ya tienes ${MAX_ANALYSES} análisis abiertos, que es el m�
 const LIMIT_REASON_ID = `${NEW_ANALYSIS_ID}-motivo`;
 
 /** Botón «+ Nuevo análisis». Al llegar al máximo queda inactivo y explica por qué. */
-export function NewAnalysisButton({ count, onAdd }) {
+function NewAnalysisButton({ count, onAdd }) {
   const full = count >= MAX_ANALYSES;
   return (
     <button
@@ -34,7 +34,7 @@ export function NewAnalysisButton({ count, onAdd }) {
   );
 }
 
-function TabItem({ tab, active, onActivate, onMove, onRename, onRequestClose }) {
+function TabItem({ tab, active, closable, onActivate, onMove, onRename, onRequestClose }) {
   const [editing, setEditing] = useState(false);
   const cancelled = useRef(false);
   const label = tabLabel(tab);
@@ -54,7 +54,7 @@ function TabItem({ tab, active, onActivate, onMove, onRename, onRequestClose }) 
     } else if (e.key === 'F2') {
       e.preventDefault();
       setEditing(true);
-    } else if (e.key === 'Delete') {
+    } else if (e.key === 'Delete' && closable) {
       e.preventDefault();
       onRequestClose(tab);
     }
@@ -121,7 +121,7 @@ function TabItem({ tab, active, onActivate, onMove, onRename, onRequestClose }) 
           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       )}
-      {!editing && (
+      {!editing && closable && (
         <button type="button" aria-label={`Cerrar ${label}`} title="Cerrar este análisis" tabIndex={active ? 0 : -1}
           onClick={() => onRequestClose(tab)}
           className="shrink-0 p-1 rounded-md text-[#56748d] hover:bg-[#eef5fb] hover:text-[#c62f45]">
@@ -154,7 +154,7 @@ export function AnalysisTabs({ tabs, activeId, onActivate, onAdd, onRename, onRe
       <div className="max-w-[1440px] mx-auto flex items-end gap-x-3 pt-2">
         <div role="tablist" aria-label="Análisis abiertos" className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto custom-scrollbar">
           {tabs.map((tab) => (
-            <TabItem key={tab.id} tab={tab} active={tab.id === activeId}
+            <TabItem key={tab.id} tab={tab} active={tab.id === activeId} closable={canClose(tabs, tab)}
               onActivate={onActivate} onMove={move} onRename={onRename} onRequestClose={onRequestClose} />
           ))}
         </div>

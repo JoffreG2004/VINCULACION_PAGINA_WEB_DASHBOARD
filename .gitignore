@@ -5,3 +5,6 @@ venv/
 .env
 *.log
 .claude/
+
+# Datos locales de prueba (nunca se suben)
+v3/.datos-locales/
