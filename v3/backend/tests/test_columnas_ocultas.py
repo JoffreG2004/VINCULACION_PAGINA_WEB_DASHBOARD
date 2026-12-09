@@ -404,6 +404,29 @@ def test_identidad_habilitada_conserva_la_supresion_y_el_agrupado_en_otros():
     assert "Torres" not in str(q) and "Mora" not in str(q)    # los nombres de persona van a «Otros»
 
 
+def test_columna_habilitada_se_ve_tal_cual_en_la_vista_previa_y_agrupada_en_los_graficos():
+    """El usuario confirmó que quiere verla: la vista previa no la agrupa en «Otros».
+    Los gráficos y los filtros siguen igual (agrupado y supresión de grupos menores a 3)."""
+    carga = _subir(_excel_de_identidad_y_contacto())
+    fid = carga["file_id"]
+    estado = _ocultas(fid).json()
+    _ocultas(fid, [(_id_de(estado, "Registro", t), True) for t in ("Correo", "Dato D")], confirmar=True)
+
+    filas = _previa(fid, "Registro", ["Correo", "Dato D", "Estado"])[0]["rows"]
+    assert [f["Correo"] for f in filas] == [f"persona{i}@ejemplo.org" for i in range(24)]
+    assert filas[0]["Dato D"] == f"{NOMBRES[0]} {APELLIDOS[0]} {APELLIDOS[3]}"
+    assert "Otros" not in {f["Correo"] for f in filas} | {f["Dato D"] for f in filas}
+
+    for titulo in ("Correo", "Dato D"):
+        q = client.post("/api/excel/query", json={"file_id": fid, "sheet_name": "Registro", "x": titulo}).json()
+        assert "@ejemplo.org" not in str(q) and APELLIDOS[0] not in str(q)
+        assert q["labels"] == ["Otros"]
+
+    # Al volver a ocultarla no queda nada en la vista previa
+    _ocultas(fid, [(_id_de(estado, "Registro", "Correo"), False)])
+    assert "@ejemplo.org" not in str(_previa(fid, "Registro", ["Estado", "Dato D"]))
+
+
 def test_un_pedido_mixto_sin_confirmacion_no_cambia_nada():
     carga = _subir(_excel_mixto())
     fid = carga["file_id"]

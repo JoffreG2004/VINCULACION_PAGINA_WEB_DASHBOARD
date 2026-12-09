@@ -119,6 +119,11 @@ class SheetPreview(BaseModel):
     rows: list[dict[str, Any]]
 
 
+class SessionStatusResponse(BaseModel):
+    """v6 · Estado de la sesión en memoria de un archivo cargado."""
+    active: bool
+
+
 class PreviewResponse(BaseModel):
     file_name: str
     mode: Literal["single_sheet", "multi_sheet"]

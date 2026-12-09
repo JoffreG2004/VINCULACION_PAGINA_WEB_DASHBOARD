@@ -53,8 +53,9 @@ def build_hidden_columns(
         group = hashlib.sha256(f"{group_salt}|{norm(item['column'])}".encode()).hexdigest()[:16]
         row_values: dict[str, list[Any]] = {}
         for col in names:
-            # Igual que en la carga: el valor original salvo en categorías y derivadas
-            if col in cols_meta and cols_meta[col].get("inferred_type") != "categorical" and not cols_meta[col].get("is_derived"):
+            # Vista previa: el valor original de la celda (las columnas calculadas
+            # no tienen celda propia y muestran su valor calculado)
+            if col in cols_meta and not cols_meta[col].get("is_derived"):
                 row_values[col] = [serialize(r.get(col)) for r in rows]
         column_id = uuid.uuid4().hex
         out[column_id] = HiddenColumnData(
@@ -107,9 +108,12 @@ def _show(sheet: ParsedSheetData, column: HiddenColumnData, serialize: Callable[
         meta, values = finish_visible_column(column.meta[col], column.cleaned[col])
         sheet.columns_meta[col] = meta
         sheet.cleaned_columns[col] = values
+        # Vista previa: la columna que el usuario decidió mostrar se ve tal cual,
+        # sin agrupar en "Otros". Los gráficos y filtros usan `values` (agrupado).
         shown = column.row_values.get(col)
+        plain = column.cleaned[col]
         for idx, row in enumerate(sheet.raw_rows):
-            row[col] = shown[idx] if shown is not None else serialize(values[idx])
+            row[col] = shown[idx] if shown is not None else serialize(plain[idx])
     column.enabled = True
 
 

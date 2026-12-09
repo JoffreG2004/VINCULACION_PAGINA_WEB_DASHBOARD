@@ -3,7 +3,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 import pandas as pd
 
 from app.models.schemas import (
@@ -17,6 +17,7 @@ from app.models.schemas import (
     PreviewRequest,
     PreviewResponse,
     QueryRequest,
+    SessionStatusResponse,
     SheetMeta,
     SheetPreview,
     UploadResponse,
@@ -347,3 +348,18 @@ async def hidden_columns(req: HiddenColumnsRequest) -> HiddenColumnsResponse:
             1 for s in sheets for c in s["columns"] if c["enabled"] and c["level"] == "identity"
         ),
     )
+
+
+@router.get("/session/{file_id}", response_model=SessionStatusResponse)
+async def session_status(file_id: str) -> SessionStatusResponse:
+    """v6 · Indica si la sesión en memoria de un archivo sigue viva. No renueva
+    su tiempo de vida ni devuelve datos del archivo."""
+    return SessionStatusResponse(active=session_store.exists(file_id))
+
+
+@router.delete("/session/{file_id}", status_code=204)
+async def close_session(file_id: str) -> Response:
+    """v6 · Libera la sesión en memoria de un archivo (al cerrar su análisis).
+    Si ya no existe no pasa nada."""
+    session_store.delete(file_id)
+    return Response(status_code=204)

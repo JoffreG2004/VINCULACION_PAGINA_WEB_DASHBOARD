@@ -85,6 +85,12 @@ class SessionStore:
                 session.created_at = time.time()
             return session
 
+    def exists(self, file_id: str) -> bool:
+        """Indica si la sesión sigue viva, sin renovar su tiempo de vida."""
+        with self._lock:
+            self._cleanup_expired()
+            return file_id in self._store
+
     def delete(self, file_id: str) -> None:
         with self._lock:
             self._store.pop(file_id, None)

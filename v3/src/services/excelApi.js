@@ -15,6 +15,42 @@ async function parseErrorResponse(response) {
   return `Error del servidor (${response.status})`;
 }
 
+// v6 · Varios análisis: cada uno tiene su sesión en el servidor. Si una deja de
+// existir (expiró), se avisa a quien escuche para que solo ese análisis pida
+// volver a cargar su archivo.
+const expiredListeners = new Set();
+
+export function onSessionExpired(listener) {
+  expiredListeners.add(listener);
+  return () => expiredListeners.delete(listener);
+}
+
+export async function fetchSessionStatus(fileId) {
+  const response = await fetch(`${API_BASE_URL}/api/excel/session/${encodeURIComponent(fileId)}`);
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
+/** Libera la sesión de un archivo al cerrar su análisis. Si falla, expira sola. */
+export function closeSession(fileId) {
+  if (!fileId) return Promise.resolve();
+  return fetch(`${API_BASE_URL}/api/excel/session/${encodeURIComponent(fileId)}`, { method: 'DELETE', keepalive: true })
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+// Un 404 puede ser «sesión expirada» o «esa columna no existe»: se confirma con el servidor
+function checkMissingSession(response, fileId) {
+  if (response.status !== 404 || !fileId || expiredListeners.size === 0) return;
+  fetchSessionStatus(fileId)
+    .then((status) => {
+      if (status.active === false) expiredListeners.forEach((listener) => listener(fileId));
+    })
+    .catch(() => undefined);
+}
+
 export async function uploadExcel(file) {
   const formData = new FormData();
   formData.append('file', file);
@@ -45,6 +81,7 @@ export async function fetchPreview(fileId, selections, limit = 50, offset = 0) {
   });
 
   if (!response.ok) {
+    checkMissingSession(response, fileId);
     throw new Error(await parseErrorResponse(response));
   }
 
@@ -59,6 +96,7 @@ export async function fetchChartData(payload) {
   });
 
   if (!response.ok) {
+    checkMissingSession(response, payload?.file_id);
     throw new Error(await parseErrorResponse(response));
   }
 
@@ -76,6 +114,7 @@ export async function fetchHiddenColumns(fileId, changes = [], confirmIdentity =
   });
 
   if (!response.ok) {
+    checkMissingSession(response, fileId);
     throw new Error(await parseErrorResponse(response));
   }
 
@@ -92,6 +131,7 @@ export async function fetchQuery(payload, signal) {
   });
 
   if (!response.ok) {
+    checkMissingSession(response, payload?.file_id);
     throw new Error(await parseErrorResponse(response));
   }
 

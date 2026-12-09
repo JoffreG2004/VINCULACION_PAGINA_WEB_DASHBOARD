@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { ChevronDown, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import {
   countEnabled, hasRepeatedColumns, idsOfAll, idsOfSameColumn, idsOfSheet, planChange, switchState,
 } from '../controllers/hiddenColumns';
+import { ConfirmDialog } from './layout/ConfirmDialog';
 
 /**
  * Paso 2 · Aviso de columnas ocultas por datos personales.
@@ -71,82 +72,31 @@ function confirmTexts(plan, scope) {
 }
 
 function ConfirmShowDialog({ plan, scope, onCancel, onConfirm }) {
-  const titleId = useId();
-  const textId = useId();
-  const boxRef = useRef(null);
-  const cancelRef = useRef(null);
   const [understood, setUnderstood] = useState(false);
   const t = confirmTexts(plan, scope);
-  const ready = !t.strong || understood;
-
-  useEffect(() => {
-    const previous = document.activeElement;
-    cancelRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
-
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onCancel();
-    } else if (e.key === 'Tab') {
-      // El foco se queda dentro de la ventana mientras está abierta
-      const items = [...boxRef.current.querySelectorAll('button, input')];
-      const [first, last] = [items[0], items[items.length - 1]];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#10263c]/45 flex items-center justify-center p-4" onMouseDown={onCancel}>
-      <div
-        ref={boxRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={textId}
-        onKeyDown={onKeyDown}
-        onMouseDown={(e) => e.stopPropagation()}
-        className={`bg-white rounded-2xl shadow-xl border max-w-md w-full p-6 ${t.strong ? 'border-[#c62f45]' : 'border-[#c9dceb]'}`}
-      >
-        {t.strong && (
-          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#c62f45] mb-2">
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" /> Datos que identifican a personas
-          </p>
-        )}
-        <h2 id={titleId} className="text-base font-bold text-[#10263c] break-words">{t.title}</h2>
-        <div id={textId} className="mt-3 space-y-2 text-sm text-[#23415e]">
-          {t.lines.map((line, i) => (
-            <p key={line} className={i === 0 ? 'font-semibold text-[#10263c]' : ''}>{line}</p>
-          ))}
-        </div>
-        {t.strong && (
-          <label className="mt-4 flex items-start gap-2.5 text-sm text-[#10263c] bg-[#f5f9fd] border border-[#dbe7f1] rounded-xl px-3 py-2.5 cursor-pointer">
-            <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-[#1d5b90] shrink-0" />
-            <span>Entiendo que se mostrarán datos que identifican a personas.</span>
-          </label>
-        )}
-        <div className="mt-6 flex flex-wrap justify-end gap-2.5">
-          <button ref={cancelRef} type="button" onClick={onCancel}
-            className="bg-white border border-[#c9dceb] text-[#1d5b90] hover:bg-[#f4f8fc] px-4 py-2.5 rounded-lg font-medium text-sm transition-colors">
-            Cancelar
-          </button>
-          <button type="button" aria-disabled={!ready} onClick={() => ready && onConfirm(t.strong)}
-            title={ready ? undefined : 'Marca la casilla para continuar'}
-            className={`px-4 py-2.5 rounded-lg font-medium text-sm transition-colors ${
-              ready ? 'bg-[#1d5b90] hover:bg-[#123b61] text-white' : 'bg-[#d8e7f3] text-[#56748d] cursor-not-allowed'}`}>
-            {t.accept}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmDialog
+      title={t.title}
+      strong={t.strong}
+      eyebrow={t.strong && <><Eye className="w-3.5 h-3.5" aria-hidden="true" /> Datos que identifican a personas</>}
+      acceptLabel={t.accept}
+      ready={!t.strong || understood}
+      readyHint="Marca la casilla para continuar"
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(t.strong)}
+      extra={t.strong && (
+        <label className="mt-4 flex items-start gap-2.5 text-sm text-[#10263c] bg-[#f5f9fd] border border-[#dbe7f1] rounded-xl px-3 py-2.5 cursor-pointer">
+          <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)}
+            className="mt-0.5 w-4 h-4 accent-[#1d5b90] shrink-0" />
+          <span>Entiendo que se mostrarán datos que identifican a personas.</span>
+        </label>
+      )}
+    >
+      {t.lines.map((line, i) => (
+        <p key={line} className={i === 0 ? 'font-semibold text-[#10263c]' : ''}>{line}</p>
+      ))}
+    </ConfirmDialog>
   );
 }
 
