@@ -21,8 +21,10 @@ import { DashboardView } from './DashboardView';
  * expired: la sesión de este análisis ya no existe en el servidor.
  * initialSaved: su «Mi tablero» guardado en el navegador al abrir la app
  *   (solo configuración de gráficos). customName: nombre que le puso el usuario.
+ * onSelection(id, { fileId, fileName, groups }) informa las columnas elegidas de
+ *   este análisis (por hoja), para poder compararlo con otros.
  */
-export function AnalysisWorkspace({ id, expired = false, customName = '', initialSaved = null, onStatus }) {
+export function AnalysisWorkspace({ id, expired = false, customName = '', initialSaved = null, onStatus, onSelection }) {
   const wizard = useWizardController();
   const columnSelection = useColumnSelection();
   const hiddenColumns = useHiddenColumns({
@@ -108,6 +110,11 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
       savedCharts: savedCharts.length,
     });
   }, [id, onStatus, wizard.fileId, fileName, wizard.currentStep, hiddenColumns.identityVisible, savedCharts.length]);
+
+  // Columnas elegidas en el Paso 2: son las únicas que este análisis ofrece a la Comparación
+  useEffect(() => {
+    onSelection?.(id, { fileId: wizard.fileId, fileName, groups: columnSelection.groupedSelected });
+  }, [id, onSelection, wizard.fileId, fileName, columnSelection.groupedSelected]);
 
   // Al dejar un archivo (cargar otro) su sesión anterior se libera en el servidor
   const previousFileId = useRef(null);

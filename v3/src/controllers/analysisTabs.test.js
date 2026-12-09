@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_ANALYSES, activeTab, canAdd, canClose, initialTabs, panelClassName, tabLabel, tabsReducer,
+  COMPARE_ID, MAX_ANALYSES, activeTab, canAdd, canClose, canCompare, initialTabs, isCompareActive, panelClassName, tabLabel,
+  tabsReducer,
 } from './analysisTabs';
 
 const run = (actions, state = initialTabs()) => actions.reduce(tabsReducer, state);
@@ -127,5 +128,75 @@ describe('estado que informa cada análisis', () => {
     const s = run([{ type: 'status', id: 'a1', patch: { fileId: 'f1' } }, { type: 'expired', fileId: 'f1' },
       { type: 'status', id: 'a1', patch: { fileId: null } }]);
     expect(s.tabs[0].expired).toBe(false);
+  });
+});
+
+describe('pestaña «Comparación»', () => {
+  const abrir = { type: 'open-compare' };
+  const cerrar = { type: 'close-compare' };
+  const columnas = (n) => ({ groups: [{ sheet: 'Hoja 1', columns: Array(n).fill({ name: 'Edad' }) }] });
+
+  it('al abrir la app no hay comparación', () => {
+    expect(initialTabs().compareOpen).toBe(false);
+    expect(initialTabs({ a2: { name: 'Sur', charts: [] } }).compareOpen).toBe(false);
+  });
+
+  it('el botón aparece con dos análisis con archivo y columnas elegidas, no antes', () => {
+    const dos = run([add, { type: 'status', id: 'a1', patch: { fileId: 'f1' } }, { type: 'status', id: 'a2', patch: { fileId: 'f2' } }]);
+    expect(canCompare(dos.tabs, { a1: columnas(2), a2: columnas(1) })).toBe(true);
+    expect(canCompare(dos.tabs, { a1: columnas(2), a2: columnas(0) })).toBe(false); // sin columnas elegidas
+    expect(canCompare(dos.tabs, { a1: columnas(2) })).toBe(false);
+    const unoSinArchivo = run([add, { type: 'status', id: 'a1', patch: { fileId: 'f1' } }]);
+    expect(canCompare(unoSinArchivo.tabs, { a1: columnas(2), a2: columnas(2) })).toBe(false); // sin archivo cargado
+    expect(canCompare(initialTabs().tabs, {})).toBe(false);
+  });
+
+  it('es una sola: abrirla otra vez solo la activa', () => {
+    const s = run([add, abrir]);
+    expect(s.compareOpen).toBe(true);
+    expect(isCompareActive(s)).toBe(true);
+    expect(tabsReducer(s, abrir)).toBe(s);
+    const enOtra = run([{ type: 'activate', id: 'a1' }], s);
+    expect(isCompareActive(enOtra)).toBe(false);
+    expect(isCompareActive(run([abrir], enOtra))).toBe(true);
+    expect(isCompareActive(run([{ type: 'activate', id: COMPARE_ID }], enOtra))).toBe(true);
+  });
+
+  it('no se puede activar si no está abierta', () => {
+    const s = initialTabs();
+    expect(tabsReducer(s, { type: 'activate', id: COMPARE_ID })).toBe(s);
+  });
+
+  it(`no cuenta para el máximo de ${MAX_ANALYSES} análisis`, () => {
+    const s = run([...Array(MAX_ANALYSES - 2).fill(add), abrir]);
+    expect(s.tabs).toHaveLength(MAX_ANALYSES - 1);
+    expect(canAdd(s)).toBe(true);
+    const lleno = run([add], s);
+    expect(lleno.tabs).toHaveLength(MAX_ANALYSES);
+    expect(lleno.compareOpen).toBe(true);
+  });
+
+  it('cerrarla no borra ningún análisis y vuelve al último', () => {
+    const antes = run([add, { type: 'status', id: 'a1', patch: { fileId: 'f1', fileName: 'uno.xlsx' } }]);
+    const s = run([abrir, cerrar], antes);
+    expect(s.tabs).toEqual(antes.tabs);
+    expect(s.compareOpen).toBe(false);
+    expect(s.activeId).toBe('a2');
+    expect(tabsReducer(s, cerrar)).toBe(s);
+  });
+
+  it('cerrar un análisis mientras se ve la comparación la deja abierta y a la vista', () => {
+    const s = run([add, abrir, { type: 'close', id: 'a1' }]);
+    expect(names(s)).toEqual(['Análisis 2']);
+    expect(isCompareActive(s)).toBe(true);
+    const sinAnalisis = run([{ type: 'close', id: 'a2' }], s);
+    expect(names(sinAnalisis)).toEqual(['Análisis 3']);
+    expect(isCompareActive(sinAnalisis)).toBe(true);
+  });
+
+  it('con un solo análisis y sin comparación todo sigue igual que antes', () => {
+    const s = run([{ type: 'status', id: 'a1', patch: { fileId: 'f1' } }, { type: 'close', id: 'a1' }]);
+    expect(s).toEqual({ ...initialTabs(), tabs: s.tabs, activeId: 'a2', nextNumber: 3 });
+    expect(activeTab(s).id).toBe('a2');
   });
 });

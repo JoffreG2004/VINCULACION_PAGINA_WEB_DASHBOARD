@@ -301,28 +301,53 @@ def run_query(sheets: list[dict], q: dict) -> dict:
                        reverse=(order == "desc"))
 
     suppressed = 0
+    visible = 0
     out_series = []
+    with_flags = bool(q.get("_flags"))   # v6: distinguir «<3» (oculto) de «n/d» (sin dato)
     for sname in series_names:
         values = []
+        flags = []
         for xv in present_x:
             k = (xv, sname) if s is not None else xv
             cnt = int(nn.get(k, 0)) if k in nn.index else 0
             if cnt == 0:
                 values.append(0 if agg in ("count", "sum") else None)
+                flags.append("" if agg in ("count", "sum") else "nd")
                 continue
             if cnt < MIN_GROUP:
                 suppressed += 1
                 values.append(None)   # grupo muy pequeño: se oculta
+                flags.append("s")
                 continue
+            visible += 1
+            flags.append("")
             v = float(val.get(k))
             if pct:
                 v = v / (float(d["y"].sum()) if agg == "sum" else total) * 100
             values.append(_num(v, 2))
         out_series.append({"name": clean_text(sname, 40) if sname is not None else
                            (AGGS[agg] if agg == "count" else f"{AGGS[agg]} de {ycol['name']}"),
-                           "values": values})
+                           "values": values, **({"flags": flags} if with_flags else {})})
+
+    # v6 · si todos los grupos son muy pequeños no queda nada que dibujar: se explica por qué
+    nothing_to_show = {}
+    if visible == 0 and suppressed > 0:
+        grupos = "el único grupo tiene" if suppressed == 1 else f"los {suppressed} grupos tienen"
+        nothing_to_show = {
+            "all_suppressed": True,
+            "message": (
+                f"Hay {total} {'registro' if total == 1 else 'registros'} con esta configuración, pero {grupos} "
+                f"menos de {MIN_GROUP} y se ocultan por privacidad. Prueba quitando un filtro o agrupando por otra columna."
+            ),
+        }
+
+    # v6 · valores que no son números dentro de la columna medida: se informan y no entran al cálculo
+    non_numeric = int((sheet.get("non_numeric") or {}).get(ycol["name"], 0)) if ycol is not None else 0
+    if non_numeric > 0:
+        nothing_to_show["y_non_numeric"] = non_numeric
 
     return {
+        **nothing_to_show,
         "ok": True, "chart": chart, "labels": [clean_text(v, 40) for v in present_x],
         "series": out_series, "total": total, "filtered_out": int(sheet["rows"] - len(idx)),
         "suppressed": suppressed, "hidden_x": hidden_x, "pct": pct, "agg": agg,
@@ -377,5 +402,28 @@ def query_session(session, q: dict) -> dict:
     cols = column_store(sheet)
     if not cols:
         raise QueryError("La hoja no tiene columnas graficables.")
-    store = [{"name": sheet.sheet_name, "rows": len(sheet.raw_rows), "cols": cols}]
+    store = [{"name": sheet.sheet_name, "rows": len(sheet.raw_rows), "cols": cols,
+              "non_numeric": _non_numeric_counts(sheet, cols)}]
     return run_query(store, {**q, "sheet": 0})
+
+
+def _non_numeric_counts(sheet, cols) -> dict[str, int]:
+    return {
+        name: int((sheet.columns_meta.get(name) or {}).get("excluded_non_numeric_count", 0) or 0)
+        for name, col in cols.items() if col["kind"] == "num"
+    }
+
+
+def query_union(session, q: dict) -> dict:
+    """v6 · La misma consulta sobre varias hojas unidas (campo extra «Hoja»).
+    q["sheets"]: hojas que entran. q["variables"]: columnas unidas pedidas por el usuario."""
+    from app.services.sheet_union import build_union
+
+    union = build_union(session, q.get("sheets") or [], q.get("variables") or [])
+    store = [{
+        "name": "Hojas unidas", "rows": union["rows"], "cols": union["cols"],
+        "non_numeric": {m["name"]: m["non_numeric"] for m in union["meta"]},
+    }]
+    result = run_query(store, {**q, "sheet": 0})
+    result["sheets"] = union["sheets"]
+    return result

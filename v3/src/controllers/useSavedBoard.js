@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchQuery } from '../services/excelApi';
+import { fetchQuery, fetchUnion } from '../services/excelApi';
+import { chartSubtitle, isUnion } from './columnMatching';
 import { describeFilters, toPayload } from './useChartBuilder';
 import { chartRecord, restoreProblem, usesProtectedColumn } from './savedBoards';
 
 /** Arma un gráfico del tablero a partir de su configuración guardada y su resultado recalculado. */
-function boardItem(record, groups, result) {
+function boardItem(record, groups, result, unionColumns = null) {
   const cfg = record.config;
-  const columns = (groups.find((g) => g.sheet === cfg.sheet_name) || { columns: [] }).columns;
+  const columns = unionColumns || (groups.find((g) => g.sheet === cfg.sheet_name) || { columns: [] }).columns;
   const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
   const filters = describeFilters(cfg.filters, byName);
   return {
@@ -14,10 +15,20 @@ function boardItem(record, groups, result) {
     config: { ...cfg, title: record.title, titleEdited: true, ideaTitle: false },
     result,
     title: record.title,
-    subtitle: filters.length ? `Filtros: ${filters.join(' · ')}` : 'Sin filtros · todos los registros',
+    subtitle: chartSubtitle(cfg, filters),
     seriesOrder: byName[cfg.series]?.values,
     labelOrder: byName[cfg.x]?.values,
   };
+}
+
+/** Columnas unidas de un gráfico de varias hojas (para sus filtros y colores); null si no aplica. */
+async function unionColumnsOf(fileId, cfg, groups) {
+  if (!isUnion(cfg)) return null;
+  const sheets = cfg.union.sheets.map((name) => ({
+    sheet_name: name,
+    columns: (groups.find((g) => g.sheet === name) || { columns: [] }).columns.map((c) => c.name),
+  }));
+  return (await fetchUnion(fileId, sheets, cfg.union.variables)).columns;
 }
 
 /**
@@ -49,8 +60,8 @@ export function useSavedBoard({ fileId, builder, saved, protectedIds, onChange }
         if (!reason) {
           try {
             const result = await fetchQuery(toPayload(fileId, record.config));
-            if (result.empty) reason = 'Con los datos de este archivo no hay registros para este gráfico.';
-            else items.push(boardItem(record, groups, result));
+            if (result.empty || result.all_suppressed) reason = result.message || 'Con los datos de este archivo no hay registros para este gráfico.';
+            else items.push(boardItem(record, groups, result, await unionColumnsOf(fileId, record.config, groups)));
           } catch (e) {
             reason = e?.message || 'No se pudo volver a calcular.';
           }

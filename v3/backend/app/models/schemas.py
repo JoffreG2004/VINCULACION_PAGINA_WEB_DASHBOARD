@@ -175,6 +175,55 @@ class QueryFilter(BaseModel):
     value2: Optional[str] = Field(default=None, max_length=30)
 
 
+# --------------------------------------------------------------------------- #
+# v6 · Unir hojas de un mismo Excel
+# --------------------------------------------------------------------------- #
+class UnionVariable(BaseModel):
+    """Una columna unida: su título y, por cada hoja, la columna que la representa."""
+    name: str = Field(max_length=200)
+    columns: dict[str, str] = Field(default_factory=dict)
+
+
+class UnionSheetSelection(BaseModel):
+    sheet_name: str = Field(max_length=200)
+    columns: Optional[list[str]] = None  # columnas elegidas en el Paso 2; None = todas
+
+
+class UnionRequest(BaseModel):
+    file_id: str = Field(max_length=64)
+    sheets: list[UnionSheetSelection] = Field(default_factory=list, max_length=60)
+    variables: list[UnionVariable] = Field(default_factory=list, max_length=400)
+
+
+# --------------------------------------------------------------------------- #
+# v6 · Comparación entre análisis (varios archivos cargados)
+# --------------------------------------------------------------------------- #
+class CompareSourceSheets(BaseModel):
+    id: str = Field(max_length=32)        # identificador del análisis en el navegador
+    file_id: str = Field(max_length=64)
+    sheets: list[UnionSheetSelection] = Field(default_factory=list, max_length=60)
+
+
+class CompareSourcesRequest(BaseModel):
+    sources: list[CompareSourceSheets] = Field(default_factory=list, max_length=6)
+
+
+class CompareSource(BaseModel):
+    id: str = Field(max_length=32)
+    file_id: str = Field(max_length=64)
+    label: str = Field(default="", max_length=80)
+    sheets: list[str] = Field(default_factory=list, max_length=60)
+    x: dict[str, str] = Field(default_factory=dict)   # por hoja, la columna de la variable a comparar
+    y: dict[str, str] = Field(default_factory=dict)   # por hoja, la columna numérica a medir
+
+
+class CompareRequest(BaseModel):
+    sources: list[CompareSource] = Field(default_factory=list, max_length=6)
+    measure: Literal["count", "pct", "mean", "median", "sum"] = "count"
+    x_name: str = Field(default="", max_length=200)
+    y_name: str = Field(default="", max_length=200)
+
+
 class QueryRequest(BaseModel):
     file_id: str = Field(max_length=64)
     sheet_name: str = Field(max_length=200)
@@ -187,3 +236,7 @@ class QueryRequest(BaseModel):
     top: int = Field(default=0, ge=0, le=50)
     order: Optional[Literal["desc", "asc", "natural"]] = None
     pct: bool = False
+    # v6: unir hojas. Si vienen dos o más, la consulta se hace sobre todas juntas
+    # (con el campo «Hoja») usando las columnas unidas indicadas en `variables`.
+    sheets: list[str] = Field(default_factory=list, max_length=60)
+    variables: list[UnionVariable] = Field(default_factory=list, max_length=400)

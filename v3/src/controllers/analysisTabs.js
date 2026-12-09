@@ -26,6 +26,10 @@ export const NEW_ANALYSIS_ID = 'nuevo-analisis';
 export const tabDomId = (id) => `analisis-pestana-${id}`;
 export const panelDomId = (id) => `analisis-panel-${id}`;
 
+// Pestaña «Comparación»: es una sola, no cuenta como análisis y no se renombra
+export const COMPARE_ID = 'comparacion';
+export const COMPARE_LABEL = 'Comparación';
+
 /**
  * Pestañas al abrir la app. Sin nada guardado hay un análisis vacío. Si hay
  * tableros guardados en el navegador ({ [id]: { name, charts } }), vuelve una
@@ -37,13 +41,13 @@ export function initialTabs(saved = {}) {
     .filter((n) => Number.isInteger(n) && n > 0)
     .sort((a, b) => a - b)
     .slice(0, MAX_ANALYSES);
-  if (numbers.length === 0) return { tabs: [newTab(1)], activeId: 'a1', nextNumber: 2 };
+  if (numbers.length === 0) return { tabs: [newTab(1)], activeId: 'a1', nextNumber: 2, compareOpen: false };
   const tabs = numbers.map((n) => {
     const record = saved[`a${n}`];
     const name = String(record.name || '').trim().slice(0, MAX_NAME_LENGTH);
     return { ...newTab(n), ...(name ? { name, renamed: true } : {}), savedCharts: (record.charts || []).length };
   });
-  return { tabs, activeId: tabs[0].id, nextNumber: numbers[numbers.length - 1] + 1 };
+  return { tabs, activeId: tabs[0].id, nextNumber: numbers[numbers.length - 1] + 1, compareOpen: false };
 }
 
 /** Cerrar pide confirmación si hay algo que perder: un archivo cargado o gráficos guardados. */
@@ -76,6 +80,22 @@ export function canAdd(state) {
   return state.tabs.length < MAX_ANALYSES;
 }
 
+/**
+ * Se puede comparar cuando hay al menos dos análisis con datos: archivo cargado
+ * y al menos una columna elegida. sources: { [id del análisis]: { groups: [{ sheet, columns }] } }.
+ */
+export function canCompare(tabs, sources = {}) {
+  const withData = (tabs || []).filter(
+    (t) => !!t.fileId && ((sources || {})[t.id]?.groups || []).some((g) => (g.columns || []).length > 0)
+  );
+  return withData.length >= 2;
+}
+
+/** ¿Está a la vista la pestaña «Comparación»? */
+export function isCompareActive(state) {
+  return !!state.compareOpen && state.activeId === COMPARE_ID;
+}
+
 export function activeTab(state) {
   return state.tabs.find((t) => t.id === state.activeId) || state.tabs[0];
 }
@@ -96,10 +116,11 @@ export function tabsReducer(state, action) {
     case 'add': {
       if (!canAdd(state)) return state;
       const tab = newTab(state.nextNumber);
-      return { tabs: [...state.tabs, tab], activeId: tab.id, nextNumber: state.nextNumber + 1 };
+      return { ...state, tabs: [...state.tabs, tab], activeId: tab.id, nextNumber: state.nextNumber + 1 };
     }
     case 'activate':
-      return state.tabs.some((t) => t.id === action.id) && state.activeId !== action.id
+      return (state.tabs.some((t) => t.id === action.id) || (action.id === COMPARE_ID && !!state.compareOpen))
+        && state.activeId !== action.id
         ? { ...state, activeId: action.id }
         : state;
     case 'close': {
@@ -108,7 +129,8 @@ export function tabsReducer(state, action) {
       if (state.tabs.length === 1) {
         // Siempre queda un análisis abierto: el último se reemplaza por uno vacío
         const tab = newTab(state.nextNumber);
-        return { tabs: [tab], activeId: tab.id, nextNumber: state.nextNumber + 1 };
+        // Si se estaba viendo la Comparación, se sigue viendo
+        return { ...state, tabs: [tab], activeId: isCompareActive(state) ? COMPARE_ID : tab.id, nextNumber: state.nextNumber + 1 };
       }
       const tabs = state.tabs.filter((t) => t.id !== action.id);
       const activeId = state.activeId === action.id ? tabs[Math.min(index, tabs.length - 1)].id : state.activeId;
@@ -133,6 +155,15 @@ export function tabsReducer(state, action) {
     case 'expired': {
       const tab = state.tabs.find((t) => t.fileId && t.fileId === action.fileId);
       return tab ? update(state, tab.id, (t) => (t.expired ? t : { ...t, expired: true })) : state;
+    }
+    case 'open-compare':
+      // Una sola pestaña de Comparación: si ya existe, solo se activa
+      return isCompareActive(state) ? state : { ...state, compareOpen: true, activeId: COMPARE_ID };
+    case 'close-compare': {
+      // Cerrar la Comparación no toca los análisis: se vuelve al último de la barra
+      if (!state.compareOpen) return state;
+      const activeId = state.activeId === COMPARE_ID ? state.tabs[state.tabs.length - 1].id : state.activeId;
+      return { ...state, compareOpen: false, activeId };
     }
     default:
       return state;

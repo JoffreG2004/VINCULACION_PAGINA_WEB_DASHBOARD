@@ -1,4 +1,5 @@
 import { missingColumns } from './hiddenColumns';
+import { SHEET_FIELD, isUnion, unionSourceColumns } from './columnMatching';
 
 /**
  * v6 · «Mi tablero» que no se pierde al recargar. Reglas puras.
@@ -16,9 +17,23 @@ const MAX_CHARTS = 60;
 
 const text = (v, max = 200) => (v === undefined || v === null ? '' : String(v).slice(0, max));
 
+/** Cómo se unieron las hojas de un gráfico de varias hojas: solo nombres de hojas y de columnas. */
+function sanitizeUnion(union = {}) {
+  return {
+    sheets: (Array.isArray(union.sheets) ? union.sheets : []).slice(0, 60).map((s) => text(s)),
+    variables: (Array.isArray(union.variables) ? union.variables : []).slice(0, 400).map((v) => ({
+      name: text(v?.name),
+      columns: Object.fromEntries(
+        Object.entries(v?.columns && typeof v.columns === 'object' ? v.columns : {}).slice(0, 60).map(([s, c]) => [text(s), text(c)])
+      ),
+    })),
+  };
+}
+
 /** Solo los campos de configuración; cualquier otro (resultados, filas) se descarta. */
 export function sanitizeConfig(config = {}) {
   return {
+    ...(isUnion(config) && config.union ? { union: sanitizeUnion(config.union) } : {}),
     sheet_name: text(config.sheet_name),
     chart: text(config.chart, 20),
     x: text(config.x),
@@ -47,7 +62,12 @@ const columnId = (sheet, name) => `${sheet}::${name}`;
 
 /** Identificadores (hoja::columna) de las columnas que usa un gráfico. */
 export function usedColumnIds(config) {
-  return missingColumns(config, []).map((name) => columnId(config.sheet_name, name));
+  const names = missingColumns(config, []);
+  if (isUnion(config)) {
+    // varias hojas unidas: las columnas reales de cada hoja que hay detrás
+    return unionSourceColumns(config.union, names).map((c) => columnId(c.sheet, c.column));
+  }
+  return names.map((name) => columnId(config.sheet_name, name));
 }
 
 /** ¿Usa alguna columna oculta por defecto? Entonces no se guarda en el navegador. */
@@ -61,6 +81,7 @@ export function usesProtectedColumn(config, protectedIds) {
  * groups: [{ sheet, columns: [{ name }] }] (las del constructor de gráficos).
  */
 export function restoreProblem(config, groups = []) {
+  if (isUnion(config)) return unionRestoreProblem(config, groups);
   const group = groups.find((g) => g.sheet === config.sheet_name);
   if (!group) return `La hoja «${config.sheet_name}» no está en el archivo cargado o no tiene columnas elegidas.`;
   const missing = missingColumns(config, group.columns.map((c) => c.name));
@@ -69,6 +90,22 @@ export function restoreProblem(config, groups = []) {
   return missing.length === 1
     ? `Falta la columna ${list}: no está en el archivo cargado o no la elegiste en el Paso 2.`
     : `Faltan las columnas ${list}: no están en el archivo cargado o no las elegiste en el Paso 2.`;
+}
+
+function unionRestoreProblem(config, groups) {
+  const sheets = config.union?.sheets || [];
+  if (sheets.length < 2) return 'Este gráfico unía varias hojas y esa unión ya no está disponible.';
+  const bySheet = Object.fromEntries(groups.map((g) => [g.sheet, new Set(g.columns.map((c) => c.name))]));
+  const lost = sheets.find((s) => !bySheet[s]);
+  if (lost) return `La hoja «${lost}» no está en el archivo cargado o no tiene columnas elegidas.`;
+  const names = missingColumns(config, [SHEET_FIELD]);
+  const defined = new Set((config.union.variables || []).map((v) => v.name));
+  const undefinedName = names.find((n) => !defined.has(n));
+  if (undefinedName) return `Falta la columna unida «${undefinedName}».`;
+  const gone = unionSourceColumns(config.union, names).find((c) => !bySheet[c.sheet].has(c.column));
+  return gone
+    ? `Falta la columna «${gone.column}» de la hoja «${gone.sheet}»: no está en el archivo cargado o no la elegiste en el Paso 2.`
+    : '';
 }
 
 /** Cuántos gráficos guardados usan columnas que el archivo cargado no tiene. */

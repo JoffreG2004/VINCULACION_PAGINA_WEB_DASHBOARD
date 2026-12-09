@@ -1,6 +1,7 @@
-import { Plus } from 'lucide-react';
+import { Layers, Plus } from 'lucide-react';
 import { AGG_LABELS } from '../../controllers/useChartBuilder';
 import { FilterRow, TYPE_HINT, smallCls } from './fields';
+import { UNION_LABEL, UNION_SHEET, isUnion } from '../../controllers/columnMatching';
 
 /**
  * v3 · Menú lateral para armar el gráfico de Gráfica Pastel / Barras / Tendencia:
@@ -23,7 +24,7 @@ function SideLabel({ children, hint }) {
   );
 }
 
-export function SidebarChartConfig({ builder, chart }) {
+export function SidebarChartConfig({ builder, chart, union = null, onOpenUnion }) {
   const { groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter, title } = builder;
   if (!config) return null;
   const nums = columns.filter((c) => c.inferred_type === 'numeric');
@@ -36,9 +37,20 @@ export function SidebarChartConfig({ builder, chart }) {
         <div>
           <SideLabel>Hoja</SideLabel>
           <select className={smallCls} value={config.sheet_name} onChange={(e) => setSheet(e.target.value)}>
-            {groups.map((g) => <option key={g.sheet} value={g.sheet}>{g.sheet}</option>)}
+            {groups.map((g) => <option key={g.sheet} value={g.sheet}>{g.sheet === UNION_SHEET ? UNION_LABEL : g.sheet}</option>)}
           </select>
+          {isUnion(config) && union && (
+            <p className="mt-1.5 text-[11.5px] text-[#56748d]">
+              {union.chosen.length} hojas · {union.rows.toLocaleString('es-EC')} registros. El campo «Hoja» dice de cuál viene cada registro.
+            </p>
+          )}
         </div>
+      )}
+      {union?.available && (
+        <button type="button" onClick={onOpenUnion}
+          className="w-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium px-3 py-2 rounded-lg border border-[#c9dceb] bg-white text-[#1d5b90] hover:bg-[#f4f8fc] hover:border-[#1d5b90] transition-colors">
+          <Layers className="w-3.5 h-3.5" aria-hidden="true" /> Unir varias hojas
+        </button>
       )}
 
       <div>

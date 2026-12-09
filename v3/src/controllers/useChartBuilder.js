@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchQuery } from '../services/excelApi';
 import { lowerName as lower1 } from '../views/builder/text';
 import { missingColumns } from './hiddenColumns';
+import { chartSubtitle, isUnion } from './columnMatching';
 
 /**
  * v3 · Controlador del constructor de gráficos tipo Power BI.
@@ -116,9 +117,14 @@ export function autoTitle(cfg, colsByName) {
 }
 
 export function toPayload(fileId, cfg) {
+  // v6 · varias hojas unidas: se envían las hojas y las columnas unidas en vez de una hoja
+  const union = isUnion(cfg) && cfg.union
+    ? { sheet_name: '', sheets: cfg.union.sheets || [], variables: cfg.union.variables || [] }
+    : {};
   return {
     file_id: fileId,
     sheet_name: cfg.sheet_name,
+    ...union,
     chart: cfg.chart,
     x: cfg.x,
     y: cfg.y || 'count',
@@ -137,9 +143,21 @@ export function toPayload(fileId, cfg) {
   };
 }
 
-export function useChartBuilder({ fileId, groupedSelected }) {
-  const groups = useMemo(() => builderColumns(groupedSelected || []), [groupedSelected]);
-  const [config, setConfig] = useState(() => defaultConfig(groups));
+/**
+ * unionGroup / unionDefinition (v6, opcionales): la «hoja» que resulta de unir
+ * varias y cómo está armada. Sin ellos todo funciona como siempre, por hoja.
+ */
+export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, unionDefinition = null }) {
+  const groups = useMemo(
+    () => [...builderColumns(groupedSelected || []), ...(unionGroup ? [unionGroup] : [])],
+    [groupedSelected, unionGroup]
+  );
+  const [rawConfig, setConfig] = useState(() => defaultConfig(groups));
+  // El gráfico de hojas unidas lleva consigo cómo se unieron
+  const config = useMemo(
+    () => (isUnion(rawConfig) && unionDefinition ? { ...rawConfig, union: unionDefinition } : rawConfig),
+    [rawConfig, unionDefinition]
+  );
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -156,12 +174,7 @@ export function useChartBuilder({ fileId, groupedSelected }) {
   // Orden fijo de valores para que cada grupo conserve su color en todos los gráficos
   const seriesOrder = config ? colsByName[config.series]?.values : undefined;
   const labelOrder = config ? colsByName[config.x]?.values : undefined;
-  const subtitle = config
-    ? (() => {
-        const fd = describeFilters(config.filters, colsByName);
-        return fd.length ? `Filtros: ${fd.join(' · ')}` : 'Sin filtros · todos los registros';
-      })()
-    : '';
+  const subtitle = config ? chartSubtitle(config, describeFilters(config.filters, colsByName)) : '';
 
   // v6 · si el gráfico usa una columna que ya no está entre las elegidas (por
   // ejemplo, se volvió a ocultar), se vuelve al gráfico inicial y se avisa.
@@ -275,7 +288,7 @@ export function useChartBuilder({ fileId, groupedSelected }) {
   }, [queryKey, fileId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pin = useCallback(() => {
-    if (!result || result.empty) return false;
+    if (!result || result.empty || result.all_suppressed) return false;
     setBoard((prev) => [...prev, { id: Date.now(), config: { ...config, title, titleEdited: true }, result, title, subtitle, seriesOrder, labelOrder }]);
     return true;
   }, [config, result, title, subtitle, seriesOrder, labelOrder]);

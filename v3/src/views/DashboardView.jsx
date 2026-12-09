@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { useChartBuilder } from '../controllers/useChartBuilder';
 import { useSavedBoard } from '../controllers/useSavedBoard';
+import { useSheetUnion } from '../controllers/useSheetUnion';
+import { UNION_SHEET, isUnion } from '../controllers/columnMatching';
+import { UnionDialog } from './builder/UnionDialog';
 import { BoardPanel } from './builder/BoardPanel';
 import { SidebarChartConfig } from './builder/SidebarChartConfig';
 import { ChartView } from './builder/ChartView';
@@ -278,7 +281,10 @@ export function DashboardView({
   // v6 · con gráficos guardados por recuperar se entra directo a «Mi tablero»
   const [mode, setMode] = useState(() => (savedCharts?.length > 0 ? 'board' : 'classic'));
   const [toast, setToast] = useState('');
-  const builder = useChartBuilder({ fileId, groupedSelected });
+  // v6 · unir varias hojas del mismo Excel (aparece como una hoja más, con el campo «Hoja»)
+  const union = useSheetUnion({ fileId, groupedSelected });
+  const [unionOpen, setUnionOpen] = useState(false);
+  const builder = useChartBuilder({ fileId, groupedSelected, unionGroup: union.group, unionDefinition: union.applied });
   const savedBoard = useSavedBoard({
     fileId, builder, saved: savedCharts, protectedIds: protectedIds || NO_PROTECTED, onChange: onSavedChartsChange,
   });
@@ -289,11 +295,12 @@ export function DashboardView({
   // Editar un gráfico guardado: se abre en su opción del menú lateral con su configuración
   const editSaved = useCallback((item) => {
     const menuId = MENU_OF_CHART[item.config.chart] || 'bar';
+    if (isUnion(item.config) && item.config.union) union.applyDefinition(item.config.union);
     builder.loadConfig({ ...item.config, chart: CHART_OF_MENU[menuId] });
     onToggleChartMenu(menuId);
     setMode('chart');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [builder, onToggleChartMenu]);
+  }, [builder, union, onToggleChartMenu]);
   // Al entrar al dashboard la pantalla queda limpia y el menú de gráficos empieza cerrado
   useEffect(() => { onToggleChartMenu(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -449,7 +456,9 @@ export function DashboardView({
                     />
                   </button>
 
-                  {isExpanded && <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} />}
+                  {isExpanded && (
+                    <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} union={union} onOpenUnion={() => setUnionOpen(true)} />
+                  )}
                 </div>
               );
             })}
@@ -494,6 +503,10 @@ export function DashboardView({
           {mode === 'board' && (
             <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved}
               saved={savedBoard} />
+          )}
+          {unionOpen && (
+            <UnionDialog union={union} onClose={() => setUnionOpen(false)}
+              onUse={() => { builder.setSheet(UNION_SHEET); setUnionOpen(false); }} />
           )}
           {toast && (
             <div role="status" className="fixed right-6 bottom-6 z-50 bg-white border border-[#c9dceb] border-l-4 border-l-[#1d5b90] rounded-xl px-4 py-3 shadow-card text-sm text-[#10263c]">

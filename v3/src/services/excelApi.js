@@ -147,3 +147,45 @@ export async function fetchQuery(payload, signal) {
 
   return response.json();
 }
+
+// --- v6 · Unir hojas y comparar análisis ---------------------------------- //
+async function postJson(path, body, fileId, signal) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    if (fileId) checkMissingSession(response, fileId);
+    throw new Error(await parseErrorResponse(response));
+  }
+  return response.json();
+}
+
+/**
+ * Hojas de un archivo con sus columnas (título, tipo, título normalizado) y,
+ * si se piden dos o más hojas con `variables`, las columnas unidas ya validadas.
+ * sheets: [{ sheet_name, columns: [títulos elegidos] }] · variables: [{ name, columns: { hoja: columna } }]
+ */
+export function fetchUnion(fileId, sheets, variables = [], signal) {
+  return postJson('/api/excel/union', { file_id: fileId, sheets, variables }, fileId, signal);
+}
+
+/**
+ * Fuentes de una comparación. sources: [{ id, file_id, sheets: [{ sheet_name, columns }] }]
+ * Responde { sources: [{ id, active, sheets }], repeated: [{ a: { source, sheet }, b: {...}, overlap_pct }] }
+ */
+export function fetchCompareSources(sources, signal) {
+  return postJson('/api/excel/compare/sources', { sources }, null, signal);
+}
+
+/**
+ * Compara una variable entre análisis.
+ * body: { measure, x_name, y_name, sources: [{ id, file_id, label, sheets: [nombres], x: { hoja: columna }, y: { hoja: columna } }] }
+ * Responde { comparable: true, labels, series: [{ id, name, values, flags, total }], ... }
+ *       o  { comparable: false, reason, fix, expired? }
+ */
+export function fetchCompare(body, signal) {
+  return postJson('/api/excel/compare', body, null, signal);
+}

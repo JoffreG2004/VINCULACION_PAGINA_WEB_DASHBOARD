@@ -162,3 +162,133 @@ describe('pestañas al abrir la app', () => {
     expect(needsCloseConfirmation({ ...vacio, fileId: 'f1' })).toBe(true);
   });
 });
+
+// --- Gráficos de varias hojas unidas ---------------------------------------- //
+import { UNION_SHEET } from './columnMatching';
+
+describe('gráficos de varias hojas unidas', () => {
+  const union = {
+    sheets: ['Sede Norte', 'Sede Sur'],
+    variables: [
+      { name: 'Peso', columns: { 'Sede Norte': 'Peso (kg)', 'Sede Sur': 'Peso', 'Sede Centro': 'Peso en kg' } },
+      { name: 'Estado', columns: { 'Sede Norte': 'Estado', 'Sede Sur': 'Estado' } },
+      { name: 'Turno', columns: { 'Sede Norte': 'Turno', 'Sede Sur': 'Jornada' } },
+      { name: 'Talla', columns: { 'Sede Norte': 'Talla (cm)', 'Sede Sur': 'Talla' } }, // unida, pero el gráfico no la usa
+    ],
+  };
+  const configUnida = {
+    sheet_name: UNION_SHEET, chart: 'bar', x: 'Hoja', y: 'Peso', agg: 'mean', series: 'Estado',
+    top: 0, order: 'desc', pct: false,
+    filters: [{ col: 'Turno', op: 'in', values: ['Mañana'], value: '', value2: '' }],
+    union,
+  };
+  const itemUnido = { id: 201, title: 'Peso promedio por hoja', config: configUnida, result: { rows: [{ label: 'Sede Norte', value: 70 }] } };
+  const gruposUnion = [
+    { sheet: 'Sede Norte', columns: ['Peso (kg)', 'Estado', 'Turno'].map((name) => ({ name })) },
+    { sheet: 'Sede Sur', columns: ['Peso', 'Estado', 'Jornada'].map((name) => ({ name })) },
+  ];
+
+  it('de la unión solo se guardan los nombres de hojas y de columnas', () => {
+    const sucia = {
+      ...configUnida,
+      union: {
+        sheets: union.sheets,
+        variables: union.variables.map((v) => ({ ...v, kind: 'num', origin: 'manual', valores: ['72', '80'] })),
+        rows: [{ Hoja: 'Sede Norte', Peso: 72 }],
+        result: { total: 40 },
+        preview: ['Paciente inventado'],
+      },
+    };
+    const limpio = sanitizeConfig(sucia);
+    expect(limpio.sheet_name).toBe(UNION_SHEET);
+    expect(limpio.union).toEqual(union);
+    expect(Object.keys(limpio.union).sort()).toEqual(['sheets', 'variables']);
+    limpio.union.variables.forEach((v) => expect(Object.keys(v).sort()).toEqual(['columns', 'name']));
+    const texto = JSON.stringify(limpio);
+    ['rows', 'result', 'preview', 'valores', 'origin', 'kind', 'Paciente inventado', '72'].forEach((palabra) => {
+      expect(texto).not.toContain(palabra);
+    });
+  });
+
+  it('una unión mal formada se guarda vacía, sin fallar', () => {
+    const limpio = sanitizeConfig({ ...configUnida, union: { sheets: 'Sede Norte', variables: [null, { name: 'Peso', columns: 'x' }] } });
+    expect(limpio.union).toEqual({ sheets: [], variables: [{ name: '', columns: {} }, { name: 'Peso', columns: {} }] });
+  });
+
+  it('un gráfico de una sola hoja no lleva unión, aunque llegue una', () => {
+    expect(sanitizeConfig(config)).not.toHaveProperty('union');
+    expect(sanitizeConfig({ ...config, union })).not.toHaveProperty('union');
+    expect(sanitizeConfig({ ...configUnida, union: undefined })).not.toHaveProperty('union');
+  });
+
+  it('usa las columnas reales de cada hoja que hay detrás de las columnas unidas, y nada por el campo «Hoja»', () => {
+    expect(usedColumnIds(configUnida).sort()).toEqual([
+      'Sede Norte::Estado', 'Sede Norte::Peso (kg)', 'Sede Norte::Turno',
+      'Sede Sur::Estado', 'Sede Sur::Jornada', 'Sede Sur::Peso',
+    ]);
+    // solo «Hoja» y el recuento: no hay ninguna columna real detrás
+    expect(usedColumnIds({ ...configUnida, y: 'count', series: '', filters: [] })).toEqual([]);
+  });
+
+  it('las hojas fuera de la unión y las columnas unidas que el gráfico no usa no cuentan', () => {
+    const ids = usedColumnIds(configUnida);
+    expect(ids).not.toContain('Sede Centro::Peso en kg');
+    expect(ids).not.toContain('Sede Norte::Talla (cm)');
+    expect(ids.some((id) => id.includes('Hoja') || id.includes(UNION_SHEET))).toBe(false);
+  });
+
+  it('detecta una columna oculta por defecto detrás de una columna unida', () => {
+    expect(usesProtectedColumn(configUnida, new Set(['Sede Sur::Jornada']))).toBe(true);
+    expect(usesProtectedColumn(configUnida, new Set(['Sede Norte::Peso (kg)']))).toBe(true);
+    // en la Sede Norte la columna unida «Peso» se llama «Peso (kg)»
+    expect(usesProtectedColumn(configUnida, new Set(['Sede Norte::Peso']))).toBe(false);
+    expect(usesProtectedColumn(configUnida, new Set(['Sede Sur::Talla', 'Sede Centro::Peso en kg']))).toBe(false);
+    expect(usesProtectedColumn({ ...configUnida, y: 'count' }, new Set(['Sede Sur::Peso']))).toBe(false);
+  });
+
+  it('se recupera si están todas las hojas y las columnas que hay detrás', () => {
+    expect(restoreProblem(sanitizeConfig(configUnida), gruposUnion)).toBe('');
+  });
+
+  it('si falta una hoja de la unión, dice cuál', () => {
+    expect(restoreProblem(configUnida, [gruposUnion[0]]))
+      .toBe('La hoja «Sede Sur» no está en el archivo cargado o no tiene columnas elegidas.');
+    expect(restoreProblem(configUnida, [])).toContain('«Sede Norte»');
+  });
+
+  it('si falta una columna de una hoja, dice la columna y la hoja', () => {
+    const sinJornada = [gruposUnion[0], { sheet: 'Sede Sur', columns: [{ name: 'Peso' }, { name: 'Estado' }] }];
+    expect(restoreProblem(configUnida, sinJornada))
+      .toBe('Falta la columna «Jornada» de la hoja «Sede Sur»: no está en el archivo cargado o no la elegiste en el Paso 2.');
+    const sinPesoNorte = [{ sheet: 'Sede Norte', columns: [{ name: 'Estado' }, { name: 'Turno' }] }, gruposUnion[1]];
+    expect(restoreProblem(configUnida, sinPesoNorte)).toMatch(/^Falta la columna «Peso \(kg\)» de la hoja «Sede Norte»/);
+  });
+
+  it('una unión con menos de dos hojas ya no se puede recuperar', () => {
+    const motivo = 'Este gráfico unía varias hojas y esa unión ya no está disponible.';
+    expect(restoreProblem({ ...configUnida, union: { ...union, sheets: ['Sede Norte'] } }, gruposUnion)).toBe(motivo);
+    expect(restoreProblem({ ...configUnida, union: { ...union, sheets: [] } }, gruposUnion)).toBe(motivo);
+    expect(restoreProblem({ ...configUnida, union: undefined }, gruposUnion)).toBe(motivo);
+  });
+
+  it('si el gráfico usa una columna unida que no está definida, dice cuál', () => {
+    expect(restoreProblem({ ...configUnida, y: 'Presión' }, gruposUnion)).toBe('Falta la columna unida «Presión».');
+    const sinTurno = { ...configUnida, union: { ...union, variables: union.variables.filter((v) => v.name !== 'Turno') } };
+    expect(restoreProblem(sinTurno, gruposUnion)).toBe('Falta la columna unida «Turno».');
+    expect(restoreProblem({ ...configUnida, union: { sheets: union.sheets } }, gruposUnion)).toMatch(/^Falta la columna unida «/);
+  });
+
+  it('al guardar y volver a leer se conserva la unión, sin resultados', () => {
+    const s = memoria();
+    const registro = { name: 'Sedes', fileId: 'f1', fileName: 'datos.xlsx', selected: ['Sede Norte::Estado'], charts: [itemUnido] };
+    expect(writeSaved(s, 'a1', registro)).toBe(true);
+    const guardado = readSaved(s).a1.charts[0];
+    expect(guardado.id).toBe(201);
+    expect(guardado.config.sheet_name).toBe(UNION_SHEET);
+    expect(guardado.config.union).toEqual(union);
+    expect(guardado.config).toEqual(sanitizeConfig(configUnida));
+    expect(guardado).not.toHaveProperty('result');
+    expect(restoreProblem(guardado.config, gruposUnion)).toBe('');
+    expect(columnsToSelect(readSaved(s).a1)).toContain('Sede Sur::Jornada');
+  });
+});

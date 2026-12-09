@@ -73,3 +73,37 @@ def test_consultas_invalidas_se_rechazan():
     assert _q("no-existe", x="CIUDAD").status_code == 404
     d = _q(fid, x="CIUDAD", filters=[{"col": "CIUDAD", "op": "in", "values": ["<script>alert(1)</script>"]}]).json()
     assert "<script>" not in str(d)
+
+
+# --------------------------------------------------------------------------- #
+# v6 · Un gráfico no queda vacío sin explicación
+# --------------------------------------------------------------------------- #
+def _hoja_sintetica():
+    import pandas as pd
+    # 2 registros por barrio en «Norte» y 5 por barrio en «Sur»
+    zona = ["Norte"] * 4 + ["Sur"] * 10
+    barrio = ["A", "A", "B", "B"] + ["C"] * 5 + ["D"] * 5
+    cols = {
+        "Zona": {"name": "Zona", "kind": "cat", "data": pd.Series(zona, dtype=object), "values": {"Norte", "Sur"}},
+        "Barrio": {"name": "Barrio", "kind": "cat", "data": pd.Series(barrio, dtype=object), "values": {"A", "B", "C", "D"}},
+    }
+    return [{"name": "Hoja", "rows": len(zona), "cols": cols}]
+
+
+def test_si_todos_los_grupos_se_ocultan_se_explica_por_que():
+    from app.services.query_engine import run_query
+    r = run_query(_hoja_sintetica(), {"x": "Barrio", "filters": [{"col": "Zona", "op": "in", "values": ["Norte"]}]})
+    assert r["total"] == 4 and r["suppressed"] == 2
+    assert all(v is None for s in r["series"] for v in s["values"])
+    assert r["all_suppressed"] is True
+    assert "4 registros" in r["message"] and "los 2 grupos tienen menos de 3" in r["message"]
+    assert "privacidad" in r["message"]
+
+
+def test_si_queda_algun_grupo_visible_no_hay_mensaje_de_vacio():
+    from app.services.query_engine import run_query
+    sin_filtro = run_query(_hoja_sintetica(), {"x": "Barrio"})
+    assert sin_filtro["suppressed"] == 2 and "all_suppressed" not in sin_filtro and "message" not in sin_filtro
+    sur = run_query(_hoja_sintetica(), {"x": "Barrio", "filters": [{"col": "Zona", "op": "in", "values": ["Sur"]}]})
+    assert sur["suppressed"] == 0 and "all_suppressed" not in sur
+    assert [v for s in sur["series"] for v in s["values"]] == [5.0, 5.0]

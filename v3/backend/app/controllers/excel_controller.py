@@ -16,13 +16,17 @@ from app.models.schemas import (
     HiddenSheetColumns,
     PreviewRequest,
     PreviewResponse,
+    CompareRequest,
+    CompareSourcesRequest,
     QueryRequest,
+    UnionRequest,
     SessionStatusResponse,
     SheetMeta,
     SheetPreview,
     UploadResponse,
 )
 from app.services.chart_engine import chart_engine
+from app.services.comparison import compare_sources, find_repeated_sheets
 from app.services.data_cleaner import DataCleaner
 from app.services.excel_parser import ExcelStructureDetector
 from app.services.hidden_columns import (
@@ -33,7 +37,8 @@ from app.services.hidden_columns import (
     describe,
 )
 from app.services.privacy import filter_sensitive_columns
-from app.services.query_engine import QueryError, query_session
+from app.services.query_engine import QueryError, query_session, query_union
+from app.services.sheet_union import build_union, describe_sheets, union_columns_meta
 from app.services.session_store import (
     ParsedSheetData,
     ParsedWorkbookSession,
@@ -305,9 +310,40 @@ async def query_chart(req: QueryRequest) -> dict:
             detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
         )
     try:
-        return query_session(session, req.model_dump())
+        if len(req.sheets) >= 2:
+            return query_union(session, req.model_dump())   # v6: varias hojas unidas
+        return query_session(session, req.model_dump(exclude={"sheets", "variables"}))
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/union")
+async def describe_union(req: UnionRequest) -> dict:
+    """v6 · Unir hojas de un mismo Excel. Devuelve las hojas pedidas con sus
+    columnas (título, tipo, título normalizado) para que el usuario decida qué
+    se une, y, si hay dos o más hojas, las columnas unidas ya validadas para el
+    constructor de gráficos. Sin valores de celdas fuera de los que ya usa el
+    constructor (categorías para filtros)."""
+    session = session_store.get(req.file_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
+        )
+    sheets = describe_sheets(session, [s.model_dump() for s in req.sheets])
+    out: dict[str, Any] = {"sheets": sheets, "columns": [], "problems": [], "rows": 0}
+    if len(sheets) >= 2 and req.variables:
+        allowed = {s["sheet_name"]: {c["name"] for c in s["columns"]} for s in sheets}
+        variables = []
+        for v in req.variables:
+            cols = {sheet: col for sheet, col in v.columns.items() if col in allowed.get(sheet, set())}
+            variables.append({"name": v.name, "columns": cols})
+        try:
+            union = build_union(session, [s["sheet_name"] for s in sheets], variables)
+        except QueryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        out.update(columns=union_columns_meta(union), problems=union["problems"], rows=union["rows"])
+    return out
 
 
 @router.post("/hidden-columns", response_model=HiddenColumnsResponse)
@@ -348,6 +384,39 @@ async def hidden_columns(req: HiddenColumnsRequest) -> HiddenColumnsResponse:
             1 for s in sheets for c in s["columns"] if c["enabled"] and c["level"] == "identity"
         ),
     )
+
+
+@router.post("/compare/sources")
+async def compare_describe(req: CompareSourcesRequest) -> dict:
+    """v6 · Fuentes de una comparación: por cada análisis, si su sesión sigue viva
+    y las columnas de las hojas pedidas (título, tipo, título normalizado). Avisa
+    de hojas repetidas entre archivos; las huellas con que se detectan no salen
+    del servidor."""
+    sources = []
+    loaded = []
+    for src in req.sources:
+        session = session_store.get(src.file_id)
+        selection = [s.model_dump() for s in src.sheets]
+        sheets = describe_sheets(session, selection) if session is not None else []
+        sources.append({"id": src.id, "active": session is not None, "sheets": sheets})
+        loaded.append({"id": src.id, "session": session, "sheets": [s["sheet_name"] for s in sheets]})
+    return {"sources": sources, "repeated": find_repeated_sheets(loaded)}
+
+
+@router.post("/compare")
+async def compare(req: CompareRequest) -> dict:
+    """v6 · Compara una variable entre dos o más análisis. Devuelve solo
+    agregados (con la misma supresión de grupos pequeños) o, si no son
+    comparables, el motivo y qué cambiar."""
+    sources = [
+        {"id": s.id, "label": s.label, "session": session_store.get(s.file_id),
+         "sheets": list(dict.fromkeys(s.sheets)), "x": s.x, "y": s.y}
+        for s in req.sources
+    ]
+    try:
+        return compare_sources(sources, req.measure, req.x_name, req.y_name)
+    except QueryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/session/{file_id}", response_model=SessionStatusResponse)

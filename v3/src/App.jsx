@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  activeTab, initialTabs, needsCloseConfirmation, panelClassName, panelDomId, tabDomId, tabLabel, tabsReducer,
+  COMPARE_ID, activeTab, canCompare, initialTabs, isCompareActive, needsCloseConfirmation, panelClassName, panelDomId, tabDomId,
+  tabLabel, tabsReducer,
 } from './controllers/analysisTabs';
+import { eligibleAnalyses } from './controllers/comparison';
 import { browserStorage, readSaved, writeSaved } from './controllers/savedBoards';
 import { closeSession, onSessionExpired } from './services/excelApi';
 import { MainLayout } from './views/layout/MainLayout';
 import { AnalysisTabs } from './views/layout/AnalysisTabs';
 import { ConfirmDialog } from './views/layout/ConfirmDialog';
 import { AnalysisWorkspace } from './views/AnalysisWorkspace';
+import { CompareView } from './views/compare/CompareView';
 
 /**
  * v6 · La app trabaja con varios análisis a la vez, cada uno en su pestaña.
@@ -26,6 +29,12 @@ export function App() {
   useEffect(() => onSessionExpired((fileId) => dispatch({ type: 'expired', fileId })), []);
 
   const reportStatus = useCallback((id, patch) => dispatch({ type: 'status', id, patch }), []);
+
+  // Columnas elegidas de cada análisis (solo en memoria): con ellas se arma la Comparación
+  const [selections, setSelections] = useState({});
+  const reportSelection = useCallback((id, selection) => setSelections((prev) => ({ ...prev, [id]: selection })), []);
+  const comparing = isCompareActive(state);
+  const comparable = useMemo(() => eligibleAnalyses(state.tabs, selections), [state.tabs, selections]);
 
   // Cada pestaña recuerda en qué parte de la página estaba
   const activate = (id) => {
@@ -48,6 +57,7 @@ export function App() {
     closeSession(tab.fileId); // libera su sesión en el servidor
     writeSaved(browserStorage(), tab.id, null); // y su tablero guardado en el navegador
     delete scrollByTab.current[tab.id];
+    setSelections((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== tab.id)));
     setClosing(null);
     applyAndFocus({ type: 'close', id: tab.id });
   };
@@ -56,8 +66,8 @@ export function App() {
 
   return (
     <MainLayout
-      currentStep={active.step}
-      personalDataVisible={active.identityVisible > 0}
+      currentStep={comparing ? 0 : active.step}
+      personalDataVisible={comparing ? state.tabs.some((t) => t.identityVisible > 0) : active.identityVisible > 0}
       tabsBar={(
         <AnalysisTabs
           tabs={state.tabs}
@@ -66,6 +76,15 @@ export function App() {
           onAdd={add}
           onRename={(id, name) => dispatch({ type: 'rename', id, name })}
           onRequestClose={requestClose}
+          compare={{
+            available: canCompare(state.tabs, selections),
+            open: state.compareOpen,
+            onOpen: () => applyAndFocus({ type: 'open-compare' }),
+            onClose: () => {
+              delete scrollByTab.current[COMPARE_ID];
+              applyAndFocus({ type: 'close-compare' });
+            },
+          }}
         />
       )}
     >
@@ -84,9 +103,22 @@ export function App() {
             customName={tab.renamed ? tab.name : ''}
             initialSaved={savedAtStart[tab.id]}
             onStatus={reportStatus}
+            onSelection={reportSelection}
           />
         </div>
       ))}
+
+      {state.compareOpen && (
+        <div
+          id={panelDomId(COMPARE_ID)}
+          role="tabpanel"
+          aria-labelledby={tabDomId(COMPARE_ID)}
+          inert={!comparing}
+          className={panelClassName(comparing)}
+        >
+          <CompareView analyses={comparable} />
+        </div>
+      )}
 
       {closing && (
         <ConfirmDialog

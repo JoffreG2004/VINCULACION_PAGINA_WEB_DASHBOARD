@@ -8,7 +8,8 @@ function BoardCard({ item, unsaved, onEdit, onRemove, onToast }) {
   const ref = useRef(null);
   const r = item.result;
   const notes = [`${r.total.toLocaleString('es-EC')} registros`];
-  if (r.suppressed) notes.push(`${r.suppressed} celdas <3 ocultas por privacidad`);
+  if (r.suppressed) notes.push(`${r.suppressed} ${r.suppressed === 1 ? 'grupo oculto' : 'grupos ocultos'} por tener menos de 3 registros`);
+  if (r.y_non_numeric) notes.push(`${r.y_non_numeric} sin dato numérico`);
   return (
     <article ref={ref} className="bg-white rounded-2xl border border-[#c9dceb] p-5 shadow-sm min-w-0">
       <header className="flex items-start justify-between gap-3">

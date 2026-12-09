@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
-import { AlertCircle, Eye, Pencil, Plus, X } from 'lucide-react';
-import { MAX_ANALYSES, NEW_ANALYSIS_ID, canClose, panelDomId, tabDomId, tabLabel } from '../../controllers/analysisTabs';
+import { AlertCircle, BarChart3, Eye, Pencil, Plus, X } from 'lucide-react';
+import {
+  COMPARE_ID, COMPARE_LABEL, MAX_ANALYSES, NEW_ANALYSIS_ID, canClose, panelDomId, tabDomId, tabLabel,
+} from '../../controllers/analysisTabs';
 
 /**
  * v6 · Barra de pestañas de los análisis abiertos. Cada pestaña es un análisis
@@ -8,6 +10,10 @@ import { MAX_ANALYSES, NEW_ANALYSIS_ID, canClose, panelDomId, tabDomId, tabLabel
  *
  * Teclado: flechas izquierda/derecha, Inicio y Fin cambian de pestaña; F2 cambia
  * el nombre; Supr cierra la pestaña.
+ *
+ * compare (opcional): { available, open, onOpen, onClose }. Con dos o más
+ * análisis con datos aparece el botón «Comparar datos», que abre la pestaña
+ * «Comparación» (una sola; no cuenta como análisis ni se puede renombrar).
  */
 
 const LIMIT_REASON = `Ya tienes ${MAX_ANALYSES} análisis abiertos, que es el máximo. Cierra uno para abrir otro.`;
@@ -31,6 +37,62 @@ function NewAnalysisButton({ count, onAdd }) {
     >
       <Plus className="w-4 h-4" aria-hidden="true" /> Nuevo análisis
     </button>
+  );
+}
+
+/** Botón «Comparar datos»: abre la pestaña «Comparación» o vuelve a ella si ya está abierta. */
+function CompareButton({ onOpen }) {
+  return (
+    <button
+      type="button"
+      title="Pon lado a lado una misma variable de dos o más análisis"
+      onClick={onOpen}
+      className="shrink-0 inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border whitespace-nowrap transition-colors bg-white border-[#c9dceb] text-[#1d5b90] hover:bg-[#f4f8fc] hover:border-[#1d5b90]"
+    >
+      <BarChart3 className="w-4 h-4" aria-hidden="true" /> Comparar datos
+    </button>
+  );
+}
+
+/** Pestaña «Comparación»: sin nombre editable; se cierra con su X o con Supr, sin confirmación. */
+function CompareTabItem({ active, onActivate, onMove, onClose }) {
+  return (
+    <div
+      role="presentation"
+      className={`min-w-[104px] flex-1 max-w-[240px] flex items-center gap-0.5 pl-1.5 pr-1 rounded-t-xl border border-b-0 text-sm transition-colors ${
+        active
+          ? 'bg-white border-[#c9dceb] text-[#10263c] font-bold shadow-[0_-2px_8px_rgba(18,59,97,0.05)]'
+          : 'bg-[#e3edf6]/70 border-transparent text-[#56748d] font-medium hover:bg-[#dbe7f1] hover:text-[#23415e]'}`}
+    >
+      <button
+        id={tabDomId(COMPARE_ID)}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        aria-controls={panelDomId(COMPARE_ID)}
+        tabIndex={active ? 0 : -1}
+        title={`${COMPARE_LABEL} entre análisis · Supr para cerrarla`}
+        onClick={() => onActivate(COMPARE_ID)}
+        onKeyDown={(e) => {
+          if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
+            e.preventDefault();
+            onMove(COMPARE_ID, e.key);
+          } else if (e.key === 'Delete') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+        className="min-w-0 flex-1 flex items-center gap-2 px-1.5 py-1.5 my-1 rounded-md text-left"
+      >
+        <BarChart3 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#1d5b90]' : 'text-[#aec3d3]'}`} aria-hidden="true" />
+        <span className="truncate">{COMPARE_LABEL}</span>
+      </button>
+      <button type="button" aria-label={`Cerrar ${COMPARE_LABEL}`} title="Cerrar la comparación (los análisis no se cierran)"
+        tabIndex={active ? 0 : -1} onClick={onClose}
+        className="shrink-0 p-1 rounded-md text-[#56748d] hover:bg-[#eef5fb] hover:text-[#c62f45]">
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
@@ -132,19 +194,22 @@ function TabItem({ tab, active, closable, onActivate, onMove, onRename, onReques
   );
 }
 
-export function AnalysisTabs({ tabs, activeId, onActivate, onAdd, onRename, onRequestClose }) {
+export function AnalysisTabs({ tabs, activeId, onActivate, onAdd, onRename, onRequestClose, compare = null }) {
+  const compareOpen = !!compare?.open;
+  // Orden de las pestañas en la barra: los análisis y, al final, la Comparación si está abierta
+  const order = [...tabs.map((t) => t.id), ...(compareOpen ? [COMPARE_ID] : [])];
   // Flechas, Inicio y Fin: la pestaña elegida queda activa y con el foco
   const move = (fromId, key) => {
-    const index = tabs.findIndex((t) => t.id === fromId);
+    const index = order.indexOf(fromId);
     const target = {
-      ArrowRight: (index + 1) % tabs.length,
-      ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+      ArrowRight: (index + 1) % order.length,
+      ArrowLeft: (index - 1 + order.length) % order.length,
       Home: 0,
-      End: tabs.length - 1,
+      End: order.length - 1,
     }[key];
-    const next = tabs[target];
-    onActivate(next.id);
-    setTimeout(() => document.getElementById(tabDomId(next.id))?.focus(), 0);
+    const nextId = order[target];
+    onActivate(nextId);
+    setTimeout(() => document.getElementById(tabDomId(nextId))?.focus(), 0);
   };
 
   const full = tabs.length >= MAX_ANALYSES;
@@ -157,8 +222,12 @@ export function AnalysisTabs({ tabs, activeId, onActivate, onAdd, onRename, onRe
             <TabItem key={tab.id} tab={tab} active={tab.id === activeId} closable={canClose(tabs, tab)}
               onActivate={onActivate} onMove={move} onRename={onRename} onRequestClose={onRequestClose} />
           ))}
+          {compareOpen && (
+            <CompareTabItem active={activeId === COMPARE_ID} onActivate={onActivate} onMove={move} onClose={compare.onClose} />
+          )}
         </div>
         <div className="pb-1.5 shrink-0 flex items-center gap-2.5">
+          {compare?.available && <CompareButton onOpen={compare.onOpen} />}
           <NewAnalysisButton count={tabs.length} onAdd={onAdd} />
           <span className="text-xs text-[#56748d] whitespace-nowrap">{tabs.length} de {MAX_ANALYSES}</span>
         </div>

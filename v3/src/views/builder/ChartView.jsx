@@ -3,6 +3,7 @@ import { Download, Plus, Loader2, Info, Table2, BarChart3 } from 'lucide-react';
 import { BuilderChart, SeriesLegend } from './BuilderChart';
 import { exportChartPng } from './exportPng';
 import { fmtNum } from './palette';
+import { nonNumericNote, suppressedNote } from './text';
 
 /**
  * v3 · Área principal de Gráfica Pastel / Barras / Tendencia:
@@ -73,7 +74,7 @@ export function ChartView({ builder, menuLabel, onToast }) {
       {k && !error && (
         <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
           <Kpi label="Registros analizados" value={fmtNum(r.total)}
-            foot={r.filtered_out ? `${fmtNum(r.filtered_out)} excluidos por los filtros` : 'Todos los registros de la hoja'} />
+            foot={r.filtered_out ? `${fmtNum(r.filtered_out)} excluidos por los filtros` : (r.sheets ? `Todos los registros de las ${r.sheets.length} hojas unidas` : 'Todos los registros de la hoja')} />
           <Kpi label="Grupos" value={fmtNum(r.labels.length)}
             foot={r.hidden_x ? `${r.hidden_x} más fuera del Top` : `Según ${r.x_label}`} />
           <Kpi label={k.additive ? 'Grupo predominante' : 'Valor más alto'} value={r.labels[k.maxI]}
@@ -116,9 +117,8 @@ export function ChartView({ builder, menuLabel, onToast }) {
               {k.additive && `Representa el ${k.share(k.maxV)} del total mostrado (${k.fv(k.maxV)} de ${k.fv(k.sum)}). `}
               Los gráficos describen los datos cargados; no constituyen una recomendación clínica.
             </p>
-            {r.suppressed > 0 && (
-              <p className="mt-1 text-xs text-[#56748d]">• {r.suppressed} celdas con menos de 3 personas se ocultaron por privacidad («&lt;3»).</p>
-            )}
+            {r.suppressed > 0 && <p className="mt-1 text-xs text-[#56748d]">• {suppressedNote(r.suppressed)}</p>}
+            {r.y_non_numeric > 0 && <p className="mt-1 text-xs text-[#56748d]">• {nonNumericNote(r.y_non_numeric, r.y_label)}</p>}
           </div>
         </div>
       )}
