@@ -4,6 +4,7 @@ import {
   PieChart as PieChartIcon,
   TrendingUp,
   ChevronDown,
+  Columns3,
   FileSpreadsheet,
   Download,
   AlertCircle,
@@ -18,6 +19,8 @@ import { useSavedBoard } from '../controllers/useSavedBoard';
 import { useSheetUnion } from '../controllers/useSheetUnion';
 import { UNION_SHEET, isUnion } from '../controllers/columnMatching';
 import { UnionDialog } from './builder/UnionDialog';
+import { IndicatorsDialog } from './builder/IndicatorsDialog';
+import { useIndicators } from '../controllers/useIndicators';
 import { BoardPanel } from './builder/BoardPanel';
 import { SidebarChartConfig } from './builder/SidebarChartConfig';
 import { ChartView } from './builder/ChartView';
@@ -257,6 +260,7 @@ const CHART_OF_MENU = { pie: 'donut', bar: 'bar', line: 'line' };
 const MENU_OF_CHART = { donut: 'pie', bar: 'bar', barh: 'bar', stacked: 'bar', line: 'line' };
 
 const NO_PROTECTED = new Set();
+const NO_INDICATORS = [];
 
 export function DashboardView({
   fileId,
@@ -270,9 +274,13 @@ export function DashboardView({
   isLoadingChart,
   chartError,
   onResetToUpload,
+  onChangeColumns,
   savedCharts,
   onSavedChartsChange,
   protectedIds,
+  indicators = NO_INDICATORS,
+  onIndicatorsChange,
+  unsavedIndicators = 0,
 }) {
   const [exported, setExported] = useState(false);
   const chartWrapperRef = useRef(null);
@@ -284,7 +292,13 @@ export function DashboardView({
   // v6 · unir varias hojas del mismo Excel (aparece como una hoja más, con el campo «Hoja»)
   const union = useSheetUnion({ fileId, groupedSelected });
   const [unionOpen, setUnionOpen] = useState(false);
-  const builder = useChartBuilder({ fileId, groupedSelected, unionGroup: union.group, unionDefinition: union.applied });
+  // v6 · indicadores definidos por el usuario: se ofrecen como columnas donde se pueden calcular
+  const indicatorInfo = useIndicators({ fileId, groupedSelected, union: union.group ? union.applied : null, indicators });
+  const [indicatorsOpen, setIndicatorsOpen] = useState(false);
+  const builder = useChartBuilder({
+    fileId, groupedSelected, unionGroup: union.group, unionDefinition: union.applied,
+    indicators, indicatorColumns: indicatorInfo.columns,
+  });
   const savedBoard = useSavedBoard({
     fileId, builder, saved: savedCharts, protectedIds: protectedIds || NO_PROTECTED, onChange: onSavedChartsChange,
   });
@@ -296,11 +310,14 @@ export function DashboardView({
   const editSaved = useCallback((item) => {
     const menuId = MENU_OF_CHART[item.config.chart] || 'bar';
     if (isUnion(item.config) && item.config.union) union.applyDefinition(item.config.union);
+    // si el gráfico usa un indicador que ya no está en el análisis, vuelve con su definición
+    const lost = (item.config.indicators || []).filter((d) => !indicators.some((x) => x.name === d.name));
+    if (lost.length > 0) onIndicatorsChange?.([...indicators, ...lost]);
     builder.loadConfig({ ...item.config, chart: CHART_OF_MENU[menuId] });
     onToggleChartMenu(menuId);
     setMode('chart');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [builder, union, onToggleChartMenu]);
+  }, [builder, union, onToggleChartMenu, indicators, onIndicatorsChange]);
   // Al entrar al dashboard la pantalla queda limpia y el menú de gráficos empieza cerrado
   useEffect(() => { onToggleChartMenu(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -414,6 +431,7 @@ export function DashboardView({
                   <button
                     type="button"
                     onClick={() => toggleOption(menu.id, isExpanded)}
+                    aria-expanded={isExpanded}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors ${
                       isExpanded
                         ? 'bg-[#e6f0fa] border-l-4 border-[#1d5b90] text-[#1d5b90] rounded-r-lg'
@@ -457,7 +475,8 @@ export function DashboardView({
                   </button>
 
                   {isExpanded && (
-                    <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} union={union} onOpenUnion={() => setUnionOpen(true)} />
+                    <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} union={union} onOpenUnion={() => setUnionOpen(true)}
+                      indicatorCount={indicators.length} onOpenIndicators={() => setIndicatorsOpen(true)} />
                   )}
                 </div>
               );
@@ -480,6 +499,17 @@ export function DashboardView({
             </p>
           </div>
 
+          {onChangeColumns && (
+            <button
+              type="button"
+              onClick={onChangeColumns}
+              title="Vuelve al Paso 2 para elegir otras columnas. Tus gráficos y «Mi tablero» se conservan."
+              className="mt-2.5 w-full bg-white border border-[#c9dceb] text-[#1d5b90] hover:bg-[#f4f8fc] text-xs font-medium py-2 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Columns3 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cambiar columnas</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onResetToUpload}
@@ -503,6 +533,13 @@ export function DashboardView({
           {mode === 'board' && (
             <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved}
               saved={savedBoard} />
+          )}
+          {indicatorsOpen && (
+            <IndicatorsDialog
+              indicators={indicators} onChange={onIndicatorsChange} status={indicatorInfo.status} error={indicatorInfo.error}
+              columns={builder.columns} sheetLabel={isUnion(builder.config) ? 'las hojas unidas' : `la hoja «${builder.config?.sheet_name || ''}»`}
+              sheetKey={isUnion(builder.config) ? '' : builder.config?.sheet_name || ''}
+              unsaved={unsavedIndicators} onClose={() => setIndicatorsOpen(false)} />
           )}
           {unionOpen && (
             <UnionDialog union={union} onClose={() => setUnionOpen(false)}

@@ -128,6 +128,8 @@ def _group(col: dict, idx) -> tuple[pd.Series, list[str], bool]:
     kind = col["kind"]
     if kind == "cat":
         present = data.dropna().unique().tolist()
+        if col.get("order"):   # v6 · indicador: sus grupos van en el orden en que se definieron
+            return data, [v for v in col["order"] if v in present], True
         order = sorted([v for v in present if v != "Otros"], key=str.casefold)
         if "Otros" in present:
             order.append("Otros")
@@ -402,9 +404,20 @@ def query_session(session, q: dict) -> dict:
     cols = column_store(sheet)
     if not cols:
         raise QueryError("La hoja no tiene columnas graficables.")
-    store = [{"name": sheet.sheet_name, "rows": len(sheet.raw_rows), "cols": cols,
-              "non_numeric": _non_numeric_counts(sheet, cols)}]
+    non_numeric = _non_numeric_counts(sheet, cols)
+    cols, non_numeric = _with_indicators(cols, non_numeric, q.get("indicators"))
+    store = [{"name": sheet.sheet_name, "rows": len(sheet.raw_rows), "cols": cols, "non_numeric": non_numeric}]
     return run_query(store, {**q, "sheet": 0})
+
+
+def _with_indicators(cols: dict, non_numeric: dict[str, int], definitions) -> tuple[dict, dict[str, int]]:
+    """v6 · Suma a las columnas los indicadores definidos por el usuario que se pueden calcular aquí."""
+    if not definitions:
+        return cols, non_numeric
+    from app.services.indicators import build_indicators
+
+    extra, _ = build_indicators(cols, definitions, non_numeric)
+    return {**cols, **extra}, {**non_numeric, **{name: col["non_numeric"] for name, col in extra.items()}}
 
 
 def _non_numeric_counts(sheet, cols) -> dict[str, int]:
@@ -420,10 +433,9 @@ def query_union(session, q: dict) -> dict:
     from app.services.sheet_union import build_union
 
     union = build_union(session, q.get("sheets") or [], q.get("variables") or [])
-    store = [{
-        "name": "Hojas unidas", "rows": union["rows"], "cols": union["cols"],
-        "non_numeric": {m["name"]: m["non_numeric"] for m in union["meta"]},
-    }]
+    cols, non_numeric = _with_indicators(
+        union["cols"], {m["name"]: m["non_numeric"] for m in union["meta"]}, q.get("indicators"))
+    store = [{"name": "Hojas unidas", "rows": union["rows"], "cols": cols, "non_numeric": non_numeric}]
     result = run_query(store, {**q, "sheet": 0})
     result["sheets"] = union["sheets"]
     return result

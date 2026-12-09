@@ -1,24 +1,31 @@
 import { useRef, useState } from 'react';
 import { Download, Plus, Loader2, Info, Table2, BarChart3 } from 'lucide-react';
 import { BuilderChart, SeriesLegend } from './BuilderChart';
+import { ActiveFilters } from './ActiveFilters';
 import { exportChartPng } from './exportPng';
 import { fmtNum } from './palette';
 import { nonNumericNote, suppressedNote } from './text';
+import { ruleText } from '../../controllers/indicators';
+import { missingColumns } from '../../controllers/hiddenColumns';
 
 /**
  * v3 · Área principal de Gráfica Pastel / Barras / Tendencia:
  * el gráfico ocupa todo el ancho; la configuración está en la barra lateral.
  */
 
+// En pantallas angostas el texto largo baja de línea; desde 1280 de ancho se ve como siempre.
 function Kpi({ label, value, foot }) {
   return (
     <div className="bg-white rounded-2xl border border-[#c9dceb] p-5 shadow-sm min-w-0">
-      <p className="text-xs font-medium text-[#56748d]">{label}</p>
-      <p className="text-2xl font-bold text-[#10263c] mt-2 truncate" title={String(value)}>{value}</p>
-      <p className="text-xs text-[#56748d] mt-1.5 truncate" title={foot}>{foot}</p>
+      <p className="text-xs font-medium text-[#56748d] break-words">{label}</p>
+      <p className="text-xl leading-tight xl:text-2xl xl:leading-8 font-bold text-[#10263c] mt-2 break-words xl:truncate" title={String(value)}>{value}</p>
+      <p className="text-xs text-[#56748d] mt-1.5 break-words xl:truncate" title={foot}>{foot}</p>
     </div>
   );
 }
+
+// Alto que ocupa cada gráfico: los mensajes usan el mismo para que la página no salte
+const CHART_HEIGHT = { donut: 380, line: 440 };
 
 function summarize(r) {
   if (!r || r.empty || !r.labels?.length) return null;
@@ -44,7 +51,13 @@ export function ChartView({ builder, menuLabel, onToast }) {
   const [asTable, setAsTable] = useState(false);
   const ref = useRef(null);
   const k = summarize(r);
+  // v6 · indicadores que usa este gráfico: siempre se muestra el corte que aplican
+  const usedNames = new Set(missingColumns(config, []));
+  const usedIndicators = (config?.indicators || []).filter((d) => usedNames.has(d.name));
   const chart = asTable ? 'table' : config?.chart;
+  const firstLoad = loading && !r && !error; // aún no hay nada que mostrar
+  const noChart = !r || r.empty || r.all_suppressed || !r.labels?.length;
+  const boxHeight = CHART_HEIGHT[config?.chart] || 460;
 
   return (
     <div>
@@ -52,7 +65,9 @@ export function ChartView({ builder, menuLabel, onToast }) {
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wider text-[#1d5b90]">Dashboard · {menuLabel}</p>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#10263c] mt-1">{title}</h1>
-          <p className="text-sm text-[#56748d] mt-1">{subtitle}</p>
+          <p className="text-sm text-[#56748d] mt-1 break-words">{subtitle}</p>
+          <ActiveFilters filters={config?.filters} colsByName={builder.colsByName}
+            onRemove={builder.removeFilter} onClear={builder.clearFilters} />
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setAsTable((t) => !t)}
@@ -72,7 +87,7 @@ export function ChartView({ builder, menuLabel, onToast }) {
       </div>
 
       {k && !error && (
-        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="mt-6 grid grid-cols-2 xl:grid-cols-4 gap-4">
           <Kpi label="Registros analizados" value={fmtNum(r.total)}
             foot={r.filtered_out ? `${fmtNum(r.filtered_out)} excluidos por los filtros` : (r.sheets ? `Todos los registros de las ${r.sheets.length} hojas unidas` : 'Todos los registros de la hoja')} />
           <Kpi label="Grupos" value={fmtNum(r.labels.length)}
@@ -90,11 +105,18 @@ export function ChartView({ builder, menuLabel, onToast }) {
         </p>
       )}
 
-      <div ref={ref} className="mt-5 bg-white rounded-2xl border border-[#c9dceb] p-6 shadow-sm relative min-w-0">
-        {loading && <Loader2 data-no-export className="absolute right-5 top-5 w-4 h-4 text-[#1d5b90] animate-spin" />}
+      <div ref={ref} aria-busy={loading} className="mt-5 bg-white rounded-2xl border border-[#c9dceb] p-6 shadow-sm relative min-w-0">
+        {loading && <Loader2 data-no-export aria-hidden="true" className="absolute right-5 top-5 w-4 h-4 text-[#1d5b90] animate-spin" />}
+        <p data-no-export role="status" className="sr-only">{loading && !firstLoad ? 'Actualizando el gráfico…' : ''}</p>
         <div>
           {error ? (
-            <div className="min-h-[380px] flex items-center justify-center text-center text-sm text-[#56748d] px-6">{error}</div>
+            <div role="alert" style={{ minHeight: boxHeight }} className="flex items-center justify-center text-center text-sm text-[#56748d] px-6 break-words">{error}</div>
+          ) : firstLoad ? (
+            <div role="status" style={{ minHeight: boxHeight }} className="flex items-center justify-center text-center text-sm text-[#56748d] px-6">Preparando el gráfico…</div>
+          ) : noChart ? (
+            <div style={{ minHeight: boxHeight }} className="flex flex-col justify-center">
+              <BuilderChart result={r} chart={chart} tall seriesOrder={seriesOrder} labelOrder={labelOrder} />
+            </div>
           ) : (
             <>
               <SeriesLegend result={r} chart={chart} seriesOrder={seriesOrder} />
@@ -117,6 +139,11 @@ export function ChartView({ builder, menuLabel, onToast }) {
               {k.additive && `Representa el ${k.share(k.maxV)} del total mostrado (${k.fv(k.maxV)} de ${k.fv(k.sum)}). `}
               Los gráficos describen los datos cargados; no constituyen una recomendación clínica.
             </p>
+            {usedIndicators.map((d) => (
+              <p key={d.name} className="mt-1 text-xs text-[#56748d] break-words">
+                • Indicador «{d.name}»: {ruleText(d)} Es una agrupación de los datos, no un diagnóstico.
+              </p>
+            ))}
             {r.suppressed > 0 && <p className="mt-1 text-xs text-[#56748d]">• {suppressedNote(r.suppressed)}</p>}
             {r.y_non_numeric > 0 && <p className="mt-1 text-xs text-[#56748d]">• {nonNumericNote(r.y_non_numeric, r.y_label)}</p>}
           </div>

@@ -43,11 +43,25 @@ async function capture(node) {
     style: { margin: '0' },   // el margen de la tarjeta desplazaría y recortaría la captura
     filter: (el) => !(el.hasAttribute && el.hasAttribute('data-no-export')),
   };
+  // Las zonas con desplazamiento (la tabla de «Ver tabla») se despliegan enteras
+  // mientras dura la captura: sin barras de desplazamiento ni filas cortadas.
+  const expanded = [...node.querySelectorAll('[data-export-expand]')].map((el) => {
+    const previous = el.getAttribute('style');
+    Object.assign(el.style, { maxHeight: 'none', overflow: 'visible' });
+    return [el, previous];
+  });
   try {
-    return await toPng(node, opts);
-  } catch {
-    // Si la fuente web no se puede incrustar (sin internet), se usa la del sistema.
-    return toPng(node, { ...opts, skipFonts: true });
+    try {
+      return await toPng(node, opts);
+    } catch {
+      // Si la fuente web no se puede incrustar (sin internet), se usa la del sistema.
+      return await toPng(node, { ...opts, skipFonts: true });
+    }
+  } finally {
+    expanded.forEach(([el, previous]) => {
+      if (previous === null) el.removeAttribute('style');
+      else el.setAttribute('style', previous);
+    });
   }
 }
 

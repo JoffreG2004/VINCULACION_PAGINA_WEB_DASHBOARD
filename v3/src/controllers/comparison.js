@@ -26,6 +26,12 @@ export const seriesColor = (index) => CHART_COLORS[index % CHART_COLORS.length];
 const SEP = '\u001f';
 /** Clave de una hoja dentro de la comparación: cada par (análisis, hoja) es distinto. */
 export const sheetKey = (sourceId, sheet) => `${sourceId}${SEP}${sheet}`;
+/** El análisis y la hoja de una clave: { sourceId, sheet }. */
+export function splitSheetKey(key) {
+  const text = String(key ?? '');
+  const at = text.indexOf(SEP);
+  return at === -1 ? { sourceId: '', sheet: '' } : { sourceId: text.slice(0, at), sheet: text.slice(at + 1) };
+}
 
 const MAX_LABEL = 80;   // lo que acepta el servidor para el nombre de un análisis
 const MAX_NAME = 200;   // y para el nombre de una variable
@@ -54,6 +60,7 @@ export function eligibleAnalyses(tabs = [], selections = {}) {
       id: tab.id,
       label: uniqueLabel(tab),
       fileId: selection.fileId || tab.fileId,
+      indicators: selection.indicators || [], // v6 · indicadores definidos en ese análisis
       fileName: selection.fileName || tab.fileName || '',
       expired: !!tab.expired,
       sheets,
@@ -69,12 +76,18 @@ export function defaultSources(analyses = []) {
 /**
  * Quita de las fuentes los análisis que ya no existen (se cerraron o se
  * quedaron sin archivo o sin columnas). Las demás fuentes no se tocan.
+ *
+ * before (opcional): los análisis que había justo antes. Con él solo salen las
+ * fuentes que estaban y dejaron de estar; una fuente guardada que todavía no
+ * volvió (por ejemplo, tras recargar la página) se conserva.
  */
-export function dropMissingSources(sourceIds = [], analyses = []) {
+export function dropMissingSources(sourceIds = [], analyses = [], before = null) {
   const alive = new Set(analyses.map((a) => a.id));
+  const was = before ? new Set(before.map((a) => a.id)) : null;
+  const gone = (id) => !alive.has(id) && (!was || was.has(id));
   return {
-    kept: sourceIds.filter((id) => alive.has(id)),
-    removed: sourceIds.filter((id) => !alive.has(id)),
+    kept: sourceIds.filter((id) => !gone(id)),
+    removed: sourceIds.filter(gone),
   };
 }
 
@@ -82,7 +95,9 @@ const chosen = (analyses, sourceIds) => analyses.filter((a) => sourceIds.include
 
 /** Pedido de hojas y columnas de las fuentes elegidas (solo las columnas que cada análisis eligió). */
 export function sourcesRequest(analyses = [], sourceIds = []) {
-  return chosen(analyses, sourceIds).map((a) => ({ id: a.id, file_id: a.fileId, sheets: a.sheets }));
+  return chosen(analyses, sourceIds).map((a) => ({
+    id: a.id, file_id: a.fileId, sheets: a.sheets, ...(a.indicators?.length ? { indicators: a.indicators } : {}),
+  }));
 }
 
 /** Una hoja entra por defecto, salvo que parezca un consolidado o resumen (contaría dos veces). */
@@ -206,6 +221,7 @@ export function compareRequest({ analyses = [], sourceIds = [], rows = [], xColu
       return {
         id: a.id,
         file_id: a.fileId,
+        ...(a.indicators?.length ? { indicators: a.indicators } : {}),
         label: a.label.slice(0, MAX_LABEL),
         sheets: used.map((r) => r.sheet),
         x: Object.fromEntries(used.map((r) => [r.sheet, xColumns[r.key]])),

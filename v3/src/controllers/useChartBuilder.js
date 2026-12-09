@@ -3,6 +3,8 @@ import { fetchQuery } from '../services/excelApi';
 import { lowerName as lower1 } from '../views/builder/text';
 import { missingColumns } from './hiddenColumns';
 import { chartSubtitle, isUnion } from './columnMatching';
+import { neededIndicators } from './indicators';
+import { canAddFilter } from './filters';
 
 /**
  * v3 · Controlador del constructor de gráficos tipo Power BI.
@@ -125,6 +127,7 @@ export function toPayload(fileId, cfg) {
     file_id: fileId,
     sheet_name: cfg.sheet_name,
     ...union,
+    ...(cfg.indicators?.length ? { indicators: cfg.indicators } : {}), // v6 · indicadores que usa el gráfico
     chart: cfg.chart,
     x: cfg.x,
     y: cfg.y || 'count',
@@ -143,21 +146,35 @@ export function toPayload(fileId, cfg) {
   };
 }
 
+const NO_INDICATORS = [];
+
 /**
  * unionGroup / unionDefinition (v6, opcionales): la «hoja» que resulta de unir
  * varias y cómo está armada. Sin ellos todo funciona como siempre, por hoja.
  */
-export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, unionDefinition = null }) {
+export function useChartBuilder({
+  fileId, groupedSelected, unionGroup = null, unionDefinition = null,
+  indicators = NO_INDICATORS, indicatorColumns = null,
+}) {
+  // v6 · cada hoja (y la unión) ofrece además los indicadores que puede calcular
   const groups = useMemo(
-    () => [...builderColumns(groupedSelected || []), ...(unionGroup ? [unionGroup] : [])],
-    [groupedSelected, unionGroup]
+    () => [...builderColumns(groupedSelected || []), ...(unionGroup ? [unionGroup] : [])].map((g) => {
+      const extra = indicatorColumns?.[g.sheet] || [];
+      const taken = new Set(g.columns.map((c) => c.name));
+      const fresh = extra.filter((c) => !taken.has(c.name));
+      return fresh.length ? { ...g, columns: [...g.columns, ...fresh] } : g;
+    }),
+    [groupedSelected, unionGroup, indicatorColumns]
   );
   const [rawConfig, setConfig] = useState(() => defaultConfig(groups));
   // El gráfico de hojas unidas lleva consigo cómo se unieron
-  const config = useMemo(
-    () => (isUnion(rawConfig) && unionDefinition ? { ...rawConfig, union: unionDefinition } : rawConfig),
-    [rawConfig, unionDefinition]
-  );
+  const config = useMemo(() => {
+    if (!rawConfig) return rawConfig;
+    const base = isUnion(rawConfig) && unionDefinition ? { ...rawConfig, union: unionDefinition } : rawConfig;
+    // el gráfico lleva consigo la definición de los indicadores que usa
+    const needed = neededIndicators(indicators, missingColumns(base, []));
+    return needed.length ? { ...base, indicators: needed } : (base.indicators ? { ...base, indicators: undefined } : base);
+  }, [rawConfig, unionDefinition, indicators]);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -183,7 +200,9 @@ export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, un
   if (groups !== checkedGroups) {
     setCheckedGroups(groups);
     const sheetGroup = config && groups.find((g) => g.sheet === config.sheet_name);
-    const missing = missingColumns(config, sheetGroup ? sheetGroup.columns.map((c) => c.name) : []);
+    // un indicador definido no cuenta como columna perdida (puede estar todavía calculándose)
+    const defined = indicators.map((d) => d.name);
+    const missing = missingColumns(config, [...(sheetGroup ? sheetGroup.columns.map((c) => c.name) : []), ...defined]);
     if (missing.length > 0) {
       setConfig(defaultConfig(groups));
       setNotice(
@@ -218,7 +237,7 @@ export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, un
 
   const addFilter = useCallback(() => {
     setConfig((prev) => {
-      if (prev.filters.length >= 10) return prev;
+      if (!canAddFilter(prev.filters)) return prev; // el servidor acepta 10 como máximo
       const used = new Set(prev.filters.map((f) => f.col));
       const col = columns.find((c) => !used.has(c.name) && c.name !== prev.x) || columns[0];
       return { ...prev, filters: [...prev.filters, newFilter(col)] };
@@ -244,6 +263,11 @@ export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, un
 
   const removeFilter = useCallback((id) => {
     setConfig((prev) => ({ ...prev, filters: prev.filters.filter((f) => f.id !== id) }));
+  }, []);
+
+  // Quitar todos los filtros de una vez
+  const clearFilters = useCallback(() => {
+    setConfig((prev) => (prev.filters.length ? { ...prev, filters: [] } : prev));
   }, []);
 
   const loadConfig = useCallback(
@@ -301,7 +325,7 @@ export function useChartBuilder({ fileId, groupedSelected, unionGroup = null, un
   const clearBoard = useCallback(() => setBoard([]), []);
 
   return {
-    groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter,
+    groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter, clearFilters,
     loadConfig, result, loading, error, title, subtitle, board, pin, unpin, restoreBoard, clearBoard,
     seriesOrder, labelOrder, notice,
   };

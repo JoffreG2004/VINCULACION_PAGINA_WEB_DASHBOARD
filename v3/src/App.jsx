@@ -5,6 +5,7 @@ import {
 } from './controllers/analysisTabs';
 import { eligibleAnalyses } from './controllers/comparison';
 import { browserStorage, readSaved, writeSaved } from './controllers/savedBoards';
+import { readSavedComparison, recordToSave, writeSavedComparison } from './controllers/savedComparison';
 import { closeSession, onSessionExpired } from './services/excelApi';
 import { MainLayout } from './views/layout/MainLayout';
 import { AnalysisTabs } from './views/layout/AnalysisTabs';
@@ -20,7 +21,14 @@ import { CompareView } from './views/compare/CompareView';
 export function App() {
   // Tableros guardados en el navegador al abrir la app: vuelve una pestaña por cada uno
   const [savedAtStart] = useState(() => readSaved(browserStorage()));
-  const [state, dispatch] = useReducer(tabsReducer, savedAtStart, initialTabs);
+  // Comparación guardada en el navegador (solo cómo estaba armada, nunca los datos)
+  const [compareAtStart] = useState(() => readSavedComparison(browserStorage()));
+  const [state, dispatch] = useReducer(tabsReducer, savedAtStart, (saved) => {
+    const tabs = initialTabs(saved);
+    if (!compareAtStart?.open) return tabs;
+    // La pestaña «Comparación» vuelve abierta, pero se empieza viendo un análisis, como siempre
+    return tabsReducer(tabsReducer(tabs, { type: 'open-compare' }), { type: 'activate', id: tabs.activeId });
+  });
   const [closing, setClosing] = useState(null); // pestaña que espera confirmación para cerrarse
   const scrollByTab = useRef({});
   const active = activeTab(state);
@@ -35,6 +43,15 @@ export function App() {
   const reportSelection = useCallback((id, selection) => setSelections((prev) => ({ ...prev, [id]: selection })), []);
   const comparing = isCompareActive(state);
   const comparable = useMemo(() => eligibleAnalyses(state.tabs, selections), [state.tabs, selections]);
+
+  // Cómo está armada la Comparación. Se conserva al cerrar su pestaña y al recargar la página;
+  // si usa columnas ocultas por defecto no se escribe en el navegador (y se borra lo anterior).
+  const [compare, setCompare] = useState(() => ({ config: compareAtStart?.config || null, usesProtected: false }));
+  const reportCompare = useCallback((config, usesProtected) => setCompare({ config, usesProtected }), []);
+  const [canRemember] = useState(() => !!browserStorage());
+  useEffect(() => {
+    writeSavedComparison(browserStorage(), recordToSave({ ...compare, open: state.compareOpen }));
+  }, [compare, state.compareOpen]);
 
   // Cada pestaña recuerda en qué parte de la página estaba
   const activate = (id) => {
@@ -116,7 +133,14 @@ export function App() {
           inert={!comparing}
           className={panelClassName(comparing)}
         >
-          <CompareView analyses={comparable} />
+          <CompareView
+            analyses={comparable}
+            tabs={state.tabs}
+            selections={selections}
+            saved={compare.config}
+            canRemember={canRemember}
+            onChange={reportCompare}
+          />
         </div>
       )}
 

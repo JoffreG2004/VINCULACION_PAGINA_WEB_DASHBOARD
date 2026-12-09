@@ -46,17 +46,34 @@ def unit_of(name: str) -> str:
     return match.group(1).strip().lower() if match else ""
 
 
-def describe_sheets(session, selection: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def sheet_columns(sheet, wanted=None, indicators=None) -> dict[str, dict]:
+    """Columnas graficables de una hoja (solo las elegidas, si se indican) más los
+    indicadores del usuario que se pueden calcular con ellas."""
+    store = column_store(sheet)
+    cols = {c: store[c] for c in sheet.columns_order if c in store and (wanted is None or c in wanted)}
+    if indicators:
+        from app.services.indicators import build_indicators
+
+        non_numeric = {
+            c: int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0) for c in cols
+        }
+        extra, _ = build_indicators(cols, indicators, non_numeric)
+        cols = {**cols, **extra}
+    return cols
+
+
+def describe_sheets(session, selection: list[dict[str, Any]], indicators=None) -> list[dict[str, Any]]:
     """Hojas pedidas y sus columnas graficables elegidas: título, tipo, título
-    normalizado y unidad. Sin valores de celdas."""
+    normalizado y unidad. Sin valores de celdas. Con `indicators`, se suman los
+    indicadores del usuario que cada hoja puede calcular (marcados con su regla)."""
     out = []
     for item in selection[:MAX_SHEETS]:
         sheet = session.sheets.get(str(item.get("sheet_name", "")))
         if sheet is None:
             continue
-        store = column_store(sheet)
         wanted = item.get("columns")
-        names = [c for c in sheet.columns_order if c in store and (wanted is None or c in wanted)]
+        store = sheet_columns(sheet, wanted, indicators)
+        names = list(store)
         out.append({
             "sheet_name": sheet.sheet_name,
             "rows": len(sheet.raw_rows),
@@ -67,7 +84,9 @@ def describe_sheets(session, selection: list[dict[str, Any]]) -> list[dict[str, 
                     "kind": store[c]["kind"],
                     "norm": normalize_name(c),
                     "unit": unit_of(c),
-                    "non_numeric": int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0),
+                    "non_numeric": int(store[c]["non_numeric"]) if "indicator" in store[c]
+                    else int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0),
+                    **({"indicator": store[c]["indicator"]} if "indicator" in store[c] else {}),
                 }
                 for c in names
             ],

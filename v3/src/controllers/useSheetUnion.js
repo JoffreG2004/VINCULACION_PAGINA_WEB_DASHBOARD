@@ -38,7 +38,9 @@ export function useSheetUnion({ fileId, groupedSelected }) {
     return () => ctrl.abort();
   }, [fileId, selectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sheets = info.key === selectionKey ? info.sheets : NO_SHEETS;
+  // Mientras se vuelve a consultar (cambiaron las columnas elegidas) se conservan las
+  // hojas anteriores: así el gráfico de hojas unidas en curso no se pierde.
+  const sheets = selection.length < 2 ? NO_SHEETS : info.sheets;
   const chosen = useMemo(() => {
     const names = new Set(sheets.map((s) => s.sheet_name));
     return chosenByUser ? chosenByUser.filter((n) => names.has(n)) : defaultUnionSheets(sheets);

@@ -5,6 +5,7 @@ import { useColumnSelection } from '../controllers/useColumnSelection';
 import { useHiddenColumns } from '../controllers/useHiddenColumns';
 import { closeSession, fetchHiddenColumns, fetchSessionSummary } from '../services/excelApi';
 import { enabledColumns } from '../controllers/hiddenColumns';
+import { usesProtectedName } from '../controllers/indicators';
 import { browserStorage, columnsToSelect, countUnavailable, writeSaved } from '../controllers/savedBoards';
 import { SavedBoardNotice } from './SavedBoardNotice';
 import { UploadView } from './UploadView';
@@ -21,8 +22,10 @@ import { DashboardView } from './DashboardView';
  * expired: la sesión de este análisis ya no existe en el servidor.
  * initialSaved: su «Mi tablero» guardado en el navegador al abrir la app
  *   (solo configuración de gráficos). customName: nombre que le puso el usuario.
- * onSelection(id, { fileId, fileName, groups }) informa las columnas elegidas de
- *   este análisis (por hoja), para poder compararlo con otros.
+ * onSelection(id, { fileId, fileName, groups, protectedIds, resuming }) informa las
+ *   columnas elegidas de este análisis (por hoja), para poder compararlo con otros;
+ *   protectedIds: sus columnas ocultas por defecto que están habilitadas («hoja::columna»);
+ *   resuming: todavía se está recuperando al abrir la app.
  */
 export function AnalysisWorkspace({ id, expired = false, customName = '', initialSaved = null, onStatus, onSelection }) {
   const wizard = useWizardController();
@@ -36,6 +39,8 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
 
   // --- «Mi tablero» guardado en el navegador (solo configuración) ---
   const [savedCharts, setSavedCharts] = useState(() => initialSaved?.charts || []);
+  // v6 · indicadores definidos por el usuario en este análisis (solo su regla)
+  const [indicators, setIndicators] = useState(() => initialSaved?.indicators || []);
   // Archivo y columnas del tablero: los del último Dashboard de este análisis
   const [savedFile, setSavedFile] = useState(() => ({
     fileId: initialSaved?.fileId || '',
@@ -61,19 +66,25 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
   ) {
     setSavedFile({ fileId: wizard.fileId, fileName, selected: selectedIds });
   }
-  useEffect(() => {
-    writeSaved(
-      browserStorage(),
-      id,
-      savedCharts.length > 0 ? { name: customName, ...savedFile, charts: savedCharts } : null
-    );
-  }, [id, customName, savedCharts, savedFile]);
-
   // Columnas ocultas por defecto que están habilitadas: sus gráficos no se guardan
   const protectedIds = useMemo(
     () => new Set(enabledColumns(hiddenColumns.sheets || []).map((c) => c.id)),
     [hiddenColumns.sheets]
   );
+  // ...ni los indicadores que se apoyan en ellas
+  const savableIndicators = useMemo(() => {
+    const names = new Set([...protectedIds].map((cid) => cid.slice(cid.indexOf('::') + 2)));
+    return indicators.filter((d) => !usesProtectedName(d, indicators, names));
+  }, [indicators, protectedIds]);
+  useEffect(() => {
+    writeSaved(
+      browserStorage(),
+      id,
+      savedCharts.length > 0 || savableIndicators.length > 0
+        ? { name: customName, ...savedFile, charts: savedCharts, indicators: savableIndicators }
+        : null
+    );
+  }, [id, customName, savedCharts, savedFile, savableIndicators]);
 
   // Al abrir la app: si la sesión del archivo sigue viva, el análisis se retoma
   // en el Dashboard sin volver a subir nada. Si expiró, se queda en el Paso 1.
@@ -112,9 +123,18 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
   }, [id, onStatus, wizard.fileId, fileName, wizard.currentStep, hiddenColumns.identityVisible, savedCharts.length]);
 
   // Columnas elegidas en el Paso 2: son las únicas que este análisis ofrece a la Comparación
+  // (y, para que la Comparación sepa qué puede guardar, sus columnas ocultas habilitadas
+  // y si este análisis todavía se está recuperando)
   useEffect(() => {
-    onSelection?.(id, { fileId: wizard.fileId, fileName, groups: columnSelection.groupedSelected });
-  }, [id, onSelection, wizard.fileId, fileName, columnSelection.groupedSelected]);
+    onSelection?.(id, {
+      fileId: wizard.fileId,
+      fileName,
+      groups: columnSelection.groupedSelected,
+      indicators,
+      protectedIds: [...protectedIds],
+      resuming,
+    });
+  }, [id, onSelection, wizard.fileId, fileName, columnSelection.groupedSelected, protectedIds, resuming, indicators]);
 
   // Al dejar un archivo (cargar otro) su sesión anterior se libera en el servidor
   const previousFileId = useRef(null);
@@ -130,6 +150,13 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
       else columnSelection.restoreSelection(sheets, [], columnsToSelect({ ...savedFile, charts: savedCharts }));
     });
   };
+
+  // v6 · una vez abierto, el Dashboard se conserva (oculto) mientras se vuelve a
+  // elegir columnas: así no se pierden el gráfico en curso ni «Mi tablero».
+  const [dashboardFile, setDashboardFile] = useState(null);
+  if (wizard.currentStep === 4 && wizard.fileId && dashboardFile !== wizard.fileId) setDashboardFile(wizard.fileId);
+  if (!wizard.fileId && dashboardFile) setDashboardFile(null);
+  const dashboardKept = !!wizard.fileId && dashboardFile === wizard.fileId;
 
   const onNextFromColumns = () => {
     const selections = columnSelection.buildPreviewSelections();
@@ -200,12 +227,16 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
           loadingMoreSheet={wizard.loadingMoreSheet}
           onLoadMore={wizard.loadMorePreviewRows}
           onBack={wizard.prevStep}
-          onGenerateDashboard={wizard.generateDashboard}
+          onGenerateDashboard={dashboardKept ? () => wizard.goToStep(4) : wizard.generateDashboard}
+          returning={dashboardKept}
         />
       )}
 
-      {wizard.currentStep === 4 && wizard.fileInfo && (
+      {(wizard.currentStep === 4 || dashboardKept) && wizard.fileInfo && (
+        <div className={wizard.currentStep === 4 ? 'contents' : 'hidden'}>
         <DashboardView
+          key={wizard.fileId}
+          onChangeColumns={() => wizard.goToStep(2)}
           fileId={wizard.fileId}
           fileInfo={wizard.fileInfo}
           groupedSelected={columnSelection.groupedSelected}
@@ -221,7 +252,11 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
           savedCharts={savedCharts}
           onSavedChartsChange={setSavedCharts}
           protectedIds={protectedIds}
+          indicators={indicators}
+          onIndicatorsChange={setIndicators}
+          unsavedIndicators={indicators.length - savableIndicators.length}
         />
+        </div>
       )}
     </>
   );

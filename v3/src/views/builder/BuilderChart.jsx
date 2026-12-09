@@ -197,7 +197,8 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
 
 function DataTable({ result, fv }) {
   return (
-    <div className="overflow-auto max-h-[420px] border border-[#cfe0ed] rounded-xl">
+    <div data-export-expand tabIndex={0} role="region" aria-label="Tabla de datos del gráfico"
+      className="overflow-auto max-h-[420px] border border-[#cfe0ed] rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d5b90]">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-[#f5f9fd]">
           <tr>

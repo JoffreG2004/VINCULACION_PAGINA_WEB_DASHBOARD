@@ -9,6 +9,14 @@ function boardItem(record, groups, result, unionColumns = null) {
   const cfg = record.config;
   const columns = unionColumns || (groups.find((g) => g.sheet === cfg.sheet_name) || { columns: [] }).columns;
   const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+  // los indicadores que usa el gráfico también cuentan como columnas (para describir sus filtros y su orden)
+  (cfg.indicators || []).forEach((d) => {
+    if (!byName[d.name]) {
+      byName[d.name] = d.type === 'ratio'
+        ? { name: d.name, inferred_type: 'numeric' }
+        : { name: d.name, inferred_type: 'categorical', values: [...(d.labels || []), ...(d.missing_label ? [d.missing_label] : [])] };
+    }
+  });
   const filters = describeFilters(cfg.filters, byName);
   return {
     id: record.id,

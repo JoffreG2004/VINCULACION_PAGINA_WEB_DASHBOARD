@@ -20,7 +20,7 @@ import pandas as pd
 
 from app.services.privacy import clean_text
 from app.services.query_engine import AGGS, MIN_GROUP, QueryError, column_store, run_query
-from app.services.sheet_union import KIND_LABEL, normalize_name, unit_of
+from app.services.sheet_union import KIND_LABEL, normalize_name, sheet_columns, unit_of
 
 MEASURES = {
     "count": "Cantidad de registros",
@@ -63,7 +63,7 @@ def _columns_of(source: dict[str, Any], mapping: dict[str, str], what: str) -> l
         sheet = session.sheets.get(sheet_name)
         if sheet is None:
             raise QueryError(f"La hoja «{sheet_name}» no está en «{source['label']}».")
-        col = column_store(sheet).get(str(col_name))
+        col = sheet_columns(sheet, None, source.get("indicators")).get(str(col_name))
         if col is None and str(col_name) in sheet.columns_order:
             # la columna existe pero no tiene datos que se puedan graficar (por ejemplo, está vacía)
             raise _NoData(
@@ -100,11 +100,14 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
     needs_y = measure in ("mean", "median", "sum")
     x_parts, y_parts, src_parts = [], [], []
     x_kinds: dict[str, list[str]] = {}
+    x_rules: dict[str, list[str]] = {}   # regla del indicador ('' = columna del archivo) -> dónde se usa
+    y_rules: dict[str, list[str]] = {}
     x_units: dict[str, str] = {}
     y_units: dict[str, str] = {}
     totals: dict[str, int] = {}
     non_numeric = 0
     x_first = y_first = ""
+    x_order: list[str] | None = None     # orden de los grupos cuando se compara un indicador
 
     for source in sources:
         label = source["label"]
@@ -119,7 +122,9 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
         for sheet_name, col in xs:
             where = f"«{col['name']}» (hoja «{sheet_name}» de «{label}»)"
             x_kinds.setdefault(col["kind"], []).append(where)
+            x_rules.setdefault(col.get("indicator", ""), []).append(where)
             x_first = x_first or col["name"]
+            x_order = x_order or col.get("order")
             if unit_of(col["name"]):
                 x_units.setdefault(unit_of(col["name"]), where)
             if needs_y:
@@ -136,10 +141,12 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
                         "Elige una columna numérica para medir o cambia la medida a cantidad o porcentaje.",
                     )
                 y_first = y_first or ycol["name"]
+                y_rules.setdefault(ycol.get("indicator", ""), []).append(
+                    f"«{ycol['name']}» (hoja «{sheet_name}» de «{label}»)")
                 if unit_of(ycol["name"]):
                     y_units.setdefault(unit_of(ycol["name"]), f"«{ycol['name']}» (hoja «{sheet_name}» de «{label}»)")
                 meta = source["session"].sheets[sheet_name].columns_meta.get(ycol["name"]) or {}
-                non_numeric += int(meta.get("excluded_non_numeric_count", 0) or 0)
+                non_numeric += int(ycol["non_numeric"]) if "indicator" in ycol else int(meta.get("excluded_non_numeric_count", 0) or 0)
                 y_parts.append(ycol["data"])
             x_parts.append((col["kind"], col["data"]))
             src_parts.append(pd.Series([label] * len(col["data"]), dtype=object))
@@ -151,6 +158,17 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
                 "Elige otra columna para esa fuente o quítala de la comparación.",
             )
 
+    for rules, what in ((x_rules, "a comparar"), (y_rules, "a medir")):
+        if len(rules) > 1:
+            if "" in rules:
+                detail = f"{rules[''][0]} es una columna del archivo y {next(v for k, v in rules.items() if k)[0]} es un indicador"
+            else:
+                first, second = list(rules.values())[:2]
+                detail = f"{first[0]} y {second[0]} usan cortes, grupos o fórmulas distintos"
+            return _not_comparable(
+                f"El indicador {what} no está definido igual en todas las fuentes: {detail}.",
+                "Define el indicador con la misma regla en cada análisis (mismos cortes y mismos nombres de grupos) o elige otra variable.",
+            )
     if len(x_kinds) > 1:
         main = max(x_kinds, key=lambda k: len(x_kinds[k]))
         odd = [f"{where} es {KIND_LABEL[k]}" for k, places in x_kinds.items() if k != main for where in places]
@@ -182,7 +200,8 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
     x_title = (x_name or x_first).strip()[:200] or "Variable"
     y_title = (y_name or y_first).strip()[:200]
     cols: dict[str, dict[str, Any]] = {
-        "x": {"name": x_title, "kind": kind, "data": x_data, "values": set()},
+        # un indicador conserva el orden de sus grupos (la regla ya se comprobó igual en todas las fuentes)
+        "x": {"name": x_title, "kind": kind, "data": x_data, "values": set(), **({"order": x_order} if x_order else {})},
         "s": {"name": SOURCE_FIELD, "kind": "cat", "data": src_data, "values": set(labels)},
     }
     query: dict[str, Any] = {"x": "x", "series": "s", "chart": "bar", "_flags": True}

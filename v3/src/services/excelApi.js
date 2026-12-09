@@ -25,6 +25,15 @@ export function onSessionExpired(listener) {
   return () => expiredListeners.delete(listener);
 }
 
+/**
+ * Avisa a quien escuche que la sesión de un archivo ya no existe, cuando el
+ * servidor lo dijo en otra respuesta (por ejemplo, al comparar análisis).
+ */
+export function reportSessionExpired(fileId) {
+  if (!fileId) return;
+  expiredListeners.forEach((listener) => listener(fileId));
+}
+
 export async function fetchSessionStatus(fileId) {
   const response = await fetch(`${API_BASE_URL}/api/excel/session/${encodeURIComponent(fileId)}`);
   if (!response.ok) {
@@ -188,4 +197,13 @@ export function fetchCompareSources(sources, signal) {
  */
 export function fetchCompare(body, signal) {
   return postJson('/api/excel/compare', body, null, signal);
+}
+
+/**
+ * v6 · Indicadores del usuario: en qué hojas (y en la unión) se puede calcular cada uno.
+ * body: { indicators, sheets: [{ sheet_name, columns }], union_sheets: [nombres], variables }
+ * Responde { sheets: { hoja: [columnas] }, union: [columnas], status: { id: { name, available, problems } } }
+ */
+export function fetchIndicators(fileId, body, signal) {
+  return postJson('/api/excel/indicators', { file_id: fileId, ...body }, fileId, signal);
 }

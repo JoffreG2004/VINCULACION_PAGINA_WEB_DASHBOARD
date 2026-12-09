@@ -80,7 +80,7 @@ function SheetTable({ sheet, loadingMoreSheet, onLoadMore }) {
   );
 }
 
-export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoadMore, onBack, onGenerateDashboard }) {
+export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoadMore, onBack, onGenerateDashboard, returning = false }) {
   const sheets = previewData?.sheets_preview || [];
   const [activeName, setActiveName] = useState(sheets[0]?.sheet_name);
   const uid = useId(); // con varios análisis abiertos hay una vista previa por cada uno
@@ -152,7 +152,7 @@ export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoa
         <p className="text-sm text-[#56748d] hidden sm:block">El análisis incluirá todos los registros válidos de {fileInfo.name}.</p>
         <button type="button" onClick={onGenerateDashboard}
           className="bg-[#1d5b90] hover:bg-[#123b61] text-white px-6 py-2.5 rounded-lg font-medium text-sm transition-colors">
-          Generar Dashboard
+          {returning ? 'Volver al Dashboard' : 'Generar Dashboard'}
         </button>
       </div>
     </section>

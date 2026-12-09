@@ -567,3 +567,45 @@ def test_dos_hojas_iguales_dentro_del_mismo_analisis_no_son_un_aviso_entre_archi
     b = _subir(_libro({"Datos": (DOS_SEDES, MARZO)}))["file_id"]
     r = _fuentes_descritas([("uno", a, ["Sede Norte", "Sede Sur"]), ("dos", b, ["Datos"])])
     assert r.json()["repeated"] == []
+
+
+# --------------------------------------------------------------------------- #
+# Nadie se cuenta dos veces dentro de una misma fuente
+# --------------------------------------------------------------------------- #
+def test_una_hoja_repetida_en_la_lista_de_una_fuente_se_cuenta_una_sola_vez():
+    enero, febrero = _archivo(ENERO), _archivo(FEBRERO)
+    r = _comparar("count", [
+        _fuente("a1", enero, "Enero", {"Registros": "Estado"}, hojas=["Registros", "Registros", "Registros"]),
+        _fuente("a2", febrero, "Febrero", {"Registros": "Estado"}),
+    ])
+    assert r.status_code == 200
+    datos = r.json()
+    assert _serie(datos, "a1")["total"] == len(ENERO)
+    assert _serie(datos, "a2")["total"] == len(FEBRERO)
+    assert sum(v for v in _serie(datos, "a1")["values"] if v is not None) <= len(ENERO)
+
+
+def test_el_total_de_cada_fuente_nunca_supera_los_registros_de_sus_hojas():
+    fid = _subir(_libro_tres_sedes())["file_id"]
+    otro = _archivo(ENERO)
+    descritas = client.post("/api/excel/compare/sources", json={"sources": [{"id": "a1", "file_id": fid, "sheets": [
+        {"sheet_name": n, "columns": None} for n in ("Sede Norte", "Sede Sur", "Sede Centro")]}]}).json()
+    filas = {s["sheet_name"]: s["rows"] for s in descritas["sources"][0]["sheets"]}
+    assert len(filas) == 3
+    datos = _comparar("count", [
+        _fuente("a1", fid, "Sedes", {n: "Turno" for n in filas}),
+        _fuente("a2", otro, "Enero", {"Registros": "Turno"}),
+    ]).json()
+    assert datos["comparable"] is True
+    assert _serie(datos, "a1")["total"] <= sum(filas.values())
+
+
+def test_la_union_de_hojas_no_es_una_hoja_que_se_pueda_elegir_como_fuente():
+    fid, otro = _subir(_libro_tres_sedes())["file_id"], _archivo(ENERO)
+    descritas = _fuentes_descritas([("a1", fid, ["Sede Norte", "Sede Sur", "Sede Centro", "Hojas unidas", "Varias hojas (unidas)"])]).json()
+    assert [s["sheet_name"] for s in descritas["sources"][0]["sheets"]] == ["Sede Norte", "Sede Sur", "Sede Centro"]
+    r = _comparar("count", [
+        _fuente("a1", fid, "Sedes", {"Sede Norte": "Estado", "Hojas unidas": "Estado"}),
+        _fuente("a2", otro, "Enero", {"Registros": "Estado"}),
+    ])
+    assert r.status_code == 400

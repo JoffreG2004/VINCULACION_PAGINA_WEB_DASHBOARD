@@ -19,6 +19,7 @@ from app.models.schemas import (
     CompareRequest,
     CompareSourcesRequest,
     QueryRequest,
+    IndicatorsRequest,
     UnionRequest,
     SessionStatusResponse,
     SheetMeta,
@@ -38,7 +39,8 @@ from app.services.hidden_columns import (
 )
 from app.services.privacy import filter_sensitive_columns
 from app.services.query_engine import QueryError, query_session, query_union
-from app.services.sheet_union import build_union, describe_sheets, union_columns_meta
+from app.services.indicators import build_indicators, indicator_columns_meta
+from app.services.sheet_union import build_union, describe_sheets, sheet_columns, union_columns_meta
 from app.services.session_store import (
     ParsedSheetData,
     ParsedWorkbookSession,
@@ -317,6 +319,60 @@ async def query_chart(req: QueryRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/indicators")
+async def describe_indicators(req: IndicatorsRequest) -> dict:
+    """v6 · Indicadores del usuario: en qué hojas (y en la unión de hojas) se puede
+    calcular cada uno, y cómo quedan como columnas para el constructor de gráficos.
+    Solo títulos, tipos, nombres de grupos y conteos: sin valores de celdas."""
+    session = session_store.get(req.file_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
+        )
+    definitions = [i.model_dump() for i in req.indicators]
+    out: dict[str, Any] = {"sheets": {}, "union": [], "status": {}}
+
+    def note(where: str, status: list[dict]) -> None:
+        for entry in status:
+            item = out["status"].setdefault(entry["id"] or entry["name"], {"name": entry["name"], "available": [], "problems": []})
+            if entry["available"]:
+                item["available"].append(where)
+                if entry.get("zero_division"):
+                    item["zero_division"] = item.get("zero_division", 0) + entry["zero_division"]
+                    # por lugar ('' = hojas unidas): las mismas filas pueden contarse en una hoja y en la unión
+                    item.setdefault("zero_division_by_place", {})[where] = entry["zero_division"]
+            else:
+                item["problems"].append({"where": where, "detail": entry["detail"]})
+
+    for selection in req.sheets:
+        sheet = session.sheets.get(selection.sheet_name)
+        if sheet is None:
+            continue
+        cols = sheet_columns(sheet, selection.columns)
+        non_numeric = {c: int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0) for c in cols}
+        extra, status = build_indicators(cols, definitions, non_numeric)
+        out["sheets"][sheet.sheet_name] = indicator_columns_meta(extra, len(sheet.raw_rows), sheet.sheet_name)
+        note(sheet.sheet_name, status)
+
+    if len(req.union_sheets) >= 2:
+        allowed = {s.sheet_name: (None if s.columns is None else set(s.columns)) for s in req.sheets}
+        variables = [
+            {"name": v.name, "columns": {
+                sheet: col for sheet, col in v.columns.items()
+                if sheet in allowed and (allowed[sheet] is None or col in allowed[sheet])}}
+            for v in req.variables
+        ]
+        try:
+            union = build_union(session, req.union_sheets, variables)
+        except QueryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        extra, status = build_indicators(union["cols"], definitions, {m["name"]: m["non_numeric"] for m in union["meta"]})
+        out["union"] = indicator_columns_meta(extra, union["rows"])
+        note("", status)   # '' = hojas unidas
+    return out
+
+
 @router.post("/union")
 async def describe_union(req: UnionRequest) -> dict:
     """v6 · Unir hojas de un mismo Excel. Devuelve las hojas pedidas con sus
@@ -397,7 +453,8 @@ async def compare_describe(req: CompareSourcesRequest) -> dict:
     for src in req.sources:
         session = session_store.get(src.file_id)
         selection = [s.model_dump() for s in src.sheets]
-        sheets = describe_sheets(session, selection) if session is not None else []
+        indicators = [i.model_dump() for i in src.indicators]
+        sheets = describe_sheets(session, selection, indicators) if session is not None else []
         sources.append({"id": src.id, "active": session is not None, "sheets": sheets})
         loaded.append({"id": src.id, "session": session, "sheets": [s["sheet_name"] for s in sheets]})
     return {"sources": sources, "repeated": find_repeated_sheets(loaded)}
@@ -410,7 +467,8 @@ async def compare(req: CompareRequest) -> dict:
     comparables, el motivo y qué cambiar."""
     sources = [
         {"id": s.id, "label": s.label, "session": session_store.get(s.file_id),
-         "sheets": list(dict.fromkeys(s.sheets)), "x": s.x, "y": s.y}
+         "sheets": list(dict.fromkeys(s.sheets)), "x": s.x, "y": s.y,
+         "indicators": [i.model_dump() for i in s.indicators]}
         for s in req.sources
     ]
     try:

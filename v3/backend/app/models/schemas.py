@@ -176,6 +176,47 @@ class QueryFilter(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# v6 · Indicadores que define el usuario (umbrales, combinación de columnas, razones)
+# --------------------------------------------------------------------------- #
+class IndicatorCondition(BaseModel):
+    source: str = Field(max_length=200)
+    op: Literal[">=", ">", "<=", "<"] = ">="
+    value: float
+
+
+class IndicatorCase(BaseModel):
+    """Cortes propios para ciertas categorías de otra columna."""
+    values: list[str] = Field(default_factory=list, max_length=50)
+    cuts: list[float] = Field(default_factory=list, max_length=8)
+
+
+class IndicatorBy(BaseModel):
+    column: str = Field(max_length=200)
+    cases: list[IndicatorCase] = Field(default_factory=list, max_length=10)
+
+
+class IndicatorDef(BaseModel):
+    """La regla completa la define el usuario; el servidor no trae medidas propias."""
+    id: str = Field(default="", max_length=40)
+    name: str = Field(max_length=120)
+    type: Literal["threshold", "combine", "ratio"]
+    # threshold
+    source: str = Field(default="", max_length=200)
+    cuts: list[float] = Field(default_factory=list, max_length=8)
+    labels: list[str] = Field(default_factory=list, max_length=9)
+    missing_label: str = Field(default="", max_length=60)
+    by: Optional[IndicatorBy] = None
+    # combine
+    conditions: list[IndicatorCondition] = Field(default_factory=list, max_length=3)
+    mode: Literal["any", "all"] = "any"
+    # ratio
+    a: str = Field(default="", max_length=200)
+    b: str = Field(default="", max_length=200)
+    power: Literal[1, 2] = 1
+    b_scale: float = Field(default=1, gt=0)
+
+
+# --------------------------------------------------------------------------- #
 # v6 · Unir hojas de un mismo Excel
 # --------------------------------------------------------------------------- #
 class UnionVariable(BaseModel):
@@ -195,6 +236,15 @@ class UnionRequest(BaseModel):
     variables: list[UnionVariable] = Field(default_factory=list, max_length=400)
 
 
+class IndicatorsRequest(BaseModel):
+    """Dónde se puede usar cada indicador: en cada hoja elegida y en la unión de hojas."""
+    file_id: str = Field(max_length=64)
+    indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)
+    sheets: list[UnionSheetSelection] = Field(default_factory=list, max_length=60)
+    union_sheets: list[str] = Field(default_factory=list, max_length=60)
+    variables: list[UnionVariable] = Field(default_factory=list, max_length=400)
+
+
 # --------------------------------------------------------------------------- #
 # v6 · Comparación entre análisis (varios archivos cargados)
 # --------------------------------------------------------------------------- #
@@ -202,6 +252,7 @@ class CompareSourceSheets(BaseModel):
     id: str = Field(max_length=32)        # identificador del análisis en el navegador
     file_id: str = Field(max_length=64)
     sheets: list[UnionSheetSelection] = Field(default_factory=list, max_length=60)
+    indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)
 
 
 class CompareSourcesRequest(BaseModel):
@@ -215,6 +266,7 @@ class CompareSource(BaseModel):
     sheets: list[str] = Field(default_factory=list, max_length=60)
     x: dict[str, str] = Field(default_factory=dict)   # por hoja, la columna de la variable a comparar
     y: dict[str, str] = Field(default_factory=dict)   # por hoja, la columna numérica a medir
+    indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)
 
 
 class CompareRequest(BaseModel):
@@ -240,3 +292,5 @@ class QueryRequest(BaseModel):
     # (con el campo «Hoja») usando las columnas unidas indicadas en `variables`.
     sheets: list[str] = Field(default_factory=list, max_length=60)
     variables: list[UnionVariable] = Field(default_factory=list, max_length=400)
+    # v6: indicadores definidos por el usuario; se pueden usar como cualquier columna
+    indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)

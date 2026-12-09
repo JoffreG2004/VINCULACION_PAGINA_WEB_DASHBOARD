@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activeRepeated, compareRequest, configProblem, defaultSources, dropMissingSources, eligibleAnalyses, excludeSheet,
   formatCell, friendlyText, isSheetIncluded, matchingSheets, needsMeasuredColumn, resolveColumns, resultNotes, resultTitle,
-  sheetKey, sheetRows, sourceProblems, sourcesRequest, summaryTable,
+  sheetKey, sheetRows, sourceProblems, sourcesRequest, splitSheetKey, summaryTable,
 } from './comparison';
 import { matchColumns } from './columnMatching';
 
@@ -63,6 +63,20 @@ describe('qué análisis pueden ser fuente', () => {
   it('si se cierra un análisis que era fuente, sale él y las demás fuentes siguen', () => {
     expect(dropMissingSources(['a1', 'a2'], [analisis[1]])).toEqual({ kept: ['a2'], removed: ['a1'] });
     expect(dropMissingSources(['a1', 'a2'], analisis)).toEqual({ kept: ['a1', 'a2'], removed: [] });
+  });
+
+  it('una fuente guardada que todavía no volvió (tras recargar) no sale: solo salen las que estaban y dejaron de estar', () => {
+    // al recargar aún no hay ningún análisis listo: las fuentes guardadas se conservan
+    expect(dropMissingSources(['a1', 'a2'], [], [])).toEqual({ kept: ['a1', 'a2'], removed: [] });
+    // vuelve a1; a2 sigue pendiente y no sale
+    expect(dropMissingSources(['a1', 'a2'], [analisis[0]], [])).toEqual({ kept: ['a1', 'a2'], removed: [] });
+    // a1 estaba y se cerró: sale solo él
+    expect(dropMissingSources(['a1', 'a2'], [], [analisis[0]])).toEqual({ kept: ['a2'], removed: ['a1'] });
+  });
+
+  it('la clave de una hoja se puede volver a separar en análisis y hoja', () => {
+    expect(splitSheetKey(sheetKey('a12', 'Hoja 1'))).toEqual({ sourceId: 'a12', sheet: 'Hoja 1' });
+    expect(splitSheetKey('sin separador')).toEqual({ sourceId: '', sheet: '' });
   });
 
   it('una sesión expirada se indica en esa fuente y pide elegir otra', () => {

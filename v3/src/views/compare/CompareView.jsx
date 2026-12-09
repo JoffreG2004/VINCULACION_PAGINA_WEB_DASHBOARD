@@ -5,12 +5,14 @@ import { MEASURES, resultNotes, resultTitle, seriesColor, summaryTable } from '.
 import { useComparison } from '../../controllers/useComparison';
 import { exportChartPng } from '../builder/exportPng';
 import { fmtNum } from '../builder/palette';
+import { ConfirmDialog } from '../layout/ConfirmDialog';
 import { CompareChart } from './CompareChart';
 
 /**
  * v6 · Pestaña «Comparación»: pone lado a lado una misma variable de dos o más
  * análisis. Secciones: 1 Fuentes y hojas · 2 Qué comparar · 3 Medida · Resultado.
- * No guarda nada y no modifica los análisis: solo lee lo que cada uno eligió.
+ * No modifica los análisis: solo lee lo que cada uno eligió. En el navegador se
+ * guarda únicamente cómo está armada la comparación (nunca los datos).
  */
 
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d5b90]';
@@ -98,6 +100,66 @@ function SheetCheck({ row, onToggle }) {
         </p>
       )}
     </li>
+  );
+}
+
+/** 1 · Una fuente guardada que hoy no puede entrar: se dice por qué y se ofrece quitarla. */
+function UnavailableSource({ source, onRemove }) {
+  if (source.kind === 'loading') {
+    return (
+      <li role="status" className="rounded-xl border border-[#cfe0ed] bg-white p-3.5 min-w-0 text-sm text-[#56748d] flex items-center gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-[#1d5b90] shrink-0" aria-hidden="true" />
+        <span className="break-words min-w-0">{source.reason}</span>
+      </li>
+    );
+  }
+  return (
+    <li className="rounded-xl border border-[#f3d3a6] bg-white p-3.5 min-w-0">
+      <p className="text-sm font-semibold text-[#10263c] break-words">{source.label}</p>
+      <div role="alert" className={`${WARN} mt-3 flex flex-wrap items-center justify-between gap-2`}>
+        <p className="flex items-start gap-2 min-w-0">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{source.reason}</span>
+        </p>
+        <button type="button" onClick={onRemove} className={BTN_WARN}>Quitar de la comparación</button>
+      </div>
+    </li>
+  );
+}
+
+/** Línea discreta: qué queda guardado en este navegador, y cómo borrarlo. */
+function SavedLine({ armed, usesProtected, canRemember, onReset }) {
+  const [asking, setAsking] = useState(false);
+  const saved = armed && !usesProtected && canRemember;
+  let message = 'La comparación que armes aquí quedará guardada en este navegador: solo cómo está armada, nunca los datos.';
+  if (!canRemember) message = 'Este navegador no permite guardar: la comparación se perderá al recargar la página.';
+  else if (usesProtected) message = 'Esta comparación no se guarda en este navegador porque usa columnas con datos personales.';
+  else if (armed) message = 'Esta comparación queda guardada en este navegador: solo cómo está armada (fuentes, hojas, columnas y medida), nunca los datos.';
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#56748d]">
+      <p role="status" className="flex items-start gap-1.5 min-w-0">
+        <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#1d5b90]" aria-hidden="true" />
+        <span>{message}</span>
+      </p>
+      {armed && (
+        <button type="button" onClick={() => setAsking(true)} className={`text-[#1d5b90] font-semibold underline rounded ${FOCUS}`}>
+          {saved ? 'Borrar comparación guardada' : 'Restablecer comparación'}
+        </button>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={saved ? '¿Borrar la comparación guardada?' : '¿Restablecer la comparación?'}
+          acceptLabel={saved ? 'Sí, borrar' : 'Sí, restablecer'}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => { setAsking(false); onReset(); }}
+        >
+          <p className="font-semibold text-[#10263c]">
+            La comparación vuelve a como se abre por primera vez{saved ? ' y se borra lo guardado en este navegador' : ''}.
+          </p>
+          <p>Tus análisis, sus columnas elegidas y sus gráficos no cambian.</p>
+        </ConfirmDialog>
+      )}
+    </div>
   );
 }
 
@@ -268,7 +330,8 @@ function Result({ c }) {
 
       <h3 className="text-[15px] font-bold text-[#10263c] mt-6">Tabla resumen</h3>
       <p className="text-sm text-[#56748d] mt-1">{measureText}</p>
-      <div className="mt-3 overflow-auto max-h-[460px] border border-[#cfe0ed] rounded-xl">
+      <div tabIndex={0} role="region" aria-label="Tabla resumen de la comparación"
+        className="mt-3 overflow-auto max-h-[460px] border border-[#cfe0ed] rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d5b90]">
         <table className="w-full text-sm">
           <caption className="sr-only">{title}. {measureText}</caption>
           <thead className="sticky top-0 bg-[#f5f9fd]">
@@ -316,8 +379,8 @@ function Result({ c }) {
   );
 }
 
-export function CompareView({ analyses }) {
-  const c = useComparison(analyses);
+export function CompareView({ analyses, tabs = [], selections = {}, saved = null, canRemember = true, onChange }) {
+  const c = useComparison(analyses, { tabs, selections, saved, onChange });
   const measureId = useId();
   const measureHintId = useId();
   const included = c.includedRows;
@@ -333,6 +396,9 @@ export function CompareView({ analyses }) {
         <p className="text-sm text-[#56748d] mt-1">
           Pon lado a lado una misma variable de dos o más análisis. Los análisis originales no cambian.
         </p>
+        <div className="mt-2">
+          <SavedLine armed={c.armed} usesProtected={c.usesProtected} canRemember={canRemember} onReset={c.reset} />
+        </div>
       </div>
 
       {c.lost.length > 0 && (
@@ -349,7 +415,7 @@ export function CompareView({ analyses }) {
       )}
 
       <Section number="1" title="Fuentes y hojas" hint="Marca dos o más análisis y, en cada uno, las hojas que entran.">
-        {analyses.length === 0 && (
+        {analyses.length === 0 && c.unavailable.length === 0 && (
           <p className="text-sm text-[#56748d]">
             No hay análisis con datos. Carga un archivo y elige columnas en al menos dos análisis para compararlos.
           </p>
@@ -359,6 +425,9 @@ export function CompareView({ analyses }) {
             <SourceCard key={a.id} analysis={a} checked={c.sourceIds.includes(a.id)} problem={c.problems[a.id]}
               rows={c.rows.filter((r) => r.sourceId === a.id)} loading={c.sourcesLoading}
               onToggle={() => c.toggleSource(a.id)} onToggleSheet={c.toggleSheet} />
+          ))}
+          {c.unavailable.map((u) => (
+            <UnavailableSource key={u.id} source={u} onRemove={() => c.removeUnavailable(u.id)} />
           ))}
         </ul>
         {analyses.length === 1 && (
