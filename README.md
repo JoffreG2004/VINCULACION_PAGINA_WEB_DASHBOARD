@@ -29,11 +29,25 @@ importa `ejemplo_datos.xlsx` (datos 100 % ficticios).
    mensual). Incluye indicadores, gráfico principal, gráfico circular, hallazgo,
    «Exportar gráfico» (PNG) y «Mostrar tabla» / «Ocultar tabla» para verificar los datos.
 
+## Varias pestañas y comparación
+
+- **+ Nuevo análisis** abre otra pestaña con su propio archivo, columnas y dashboard. La pestaña toma
+  el nombre del archivo; se cambia con el lápiz, doble clic o `F2`. `←` `→` cambian de pestaña y
+  `Supr` la cierra (pide confirmación si tiene un archivo cargado).
+- **Comparar datos** aparece cuando hay al menos dos dashboards generados. Abre la pestaña
+  «Comparación»: elige los análisis (hasta 6), asocia las columnas equivalentes y la medida
+  (cantidad, porcentaje, promedio, mediana o suma, según el tipo).
+- Solo se sugieren asociaciones cuando el nombre y el tipo coinciden; el resto se elige a mano. Si los
+  tipos, las unidades o las categorías no son comparables, se explica el motivo y no se genera el gráfico.
+- «n/d» significa que el dato no está disponible (por ejemplo, quedó dentro de «Otros»), no que sea cero.
+- La comparación usa solo los agregados ya recibidos: no envía ni pide filas. Todo vive en la memoria
+  de la página y se descarta al cerrar la pestaña o recargar.
+
 ## Estructura
 
 ```
 app.py                 Servidor Flask: lectura segura, filtro de datos personales, agregados
-templates/index.html   Página (4 pasos)
+templates/index.html   Página (pestañas, 4 pasos y comparación)
 static/css/styles.css  Estilo (blanco / azul)
 static/js/app.js       Lógica del cliente y gráficos (sin librerías externas)
 ejemplo_datos.xlsx     Archivo de prueba ficticio (2 hojas)

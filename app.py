@@ -577,7 +577,7 @@ def view_numeric(name: str, s: pd.Series) -> dict | None:
     return {
         "kind": "num", "total": int(len(v)), "items": items, "unit": unit,
         "stats": {"mean": _num(v.mean()), "median": _num(v.median()), "min": _num(lo),
-                  "max": _num(hi), "std": _num(v.std(ddof=0))},
+                  "max": _num(hi), "std": _num(v.std(ddof=0)), "sum": _num(v.sum())},
     }
 
 
@@ -588,13 +588,15 @@ def view_dates(s: pd.Series) -> dict | None:
     span = (dt.max().year - dt.min().year) * 12 + dt.max().month - dt.min().month
     if span > 36:
         counts = dt.dt.year.value_counts().sort_index()
-        items = [{"label": str(int(y)), "count": int(c)} for y, c in counts.items()]
+        items = [{"key": str(int(y)), "label": str(int(y)), "count": int(c)} for y, c in counts.items()]
         gran = "anual"
     else:
         per = dt.dt.to_period("M")
         full = pd.period_range(per.min(), per.max(), freq="M")
         counts = per.value_counts().reindex(full, fill_value=0)
-        items = [{"label": f"{MESES[p.month - 1]} {str(p.year)[2:]}", "count": int(c)}
+        # "key" (AAAA-MM) permite alinear periodos de distintos archivos al comparar
+        items = [{"key": f"{p.year}-{p.month:02d}", "label": f"{MESES[p.month - 1]} {str(p.year)[2:]}",
+                  "count": int(c)}
                  for p, c in counts.items()]
         gran = "mensual"
     return {"kind": "date", "total": int(len(dt)), "items": items, "granularity": gran}

@@ -34,6 +34,13 @@
     </div>
   </header>
 
+  <!-- Pestañas de análisis -->
+  <div class="tabbar">
+    <div class="tabs" id="tabList" role="tablist" aria-label="Análisis abiertos"></div>
+    <button class="btn btn-outline tabbar-btn" type="button" id="newTabBtn" aria-label="Nuevo análisis">+<span class="tb-long"> Nuevo análisis</span></button>
+    <button class="btn btn-primary tabbar-btn" type="button" id="compareBtn" aria-label="Comparar datos" hidden>Comparar<span class="tb-long"> datos</span></button>
+  </div>
+
   <div class="shell">
     <!-- Barra lateral -->
     <aside class="sidebar" id="sidebar">
@@ -54,6 +61,17 @@
         <p class="side-h">Vistas de Análisis</p>
         <p class="side-sub">Explora tus datos</p>
         <nav class="views" id="viewList" aria-label="Vistas de análisis"></nav>
+      </div>
+
+      <!-- Pestaña de comparación -->
+      <div id="sideCompare" hidden>
+        <p class="side-h">Comparación</p>
+        <p class="side-sub" id="cmpSideSub"></p>
+        <ol class="steps" id="cmpSteps">
+          <li class="current"><span class="num">1</span><span><small>Paso 1</small>Configurar</span></li>
+          <li><span class="num">2</span><span><small>Paso 2</small>Resultados</span></li>
+        </ol>
+        <nav class="views" id="cmpViewList" aria-label="Variables comparadas" hidden></nav>
       </div>
 
       <div class="side-bottom">
@@ -80,7 +98,7 @@
       </div>
     </aside>
 
-    <main class="main">
+    <main class="main"><div id="tabPanel" role="tabpanel">
       <!-- ============ PASO 1: Cargar ============ -->
       <section class="step" id="step1">
         <div class="hero">
@@ -263,8 +281,91 @@
           <span id="footNote"></span>
         </footer>
       </section>
-    </main>
+
+      <!-- ============ COMPARACIÓN: configurar ============ -->
+      <section class="step" id="cmpSetup" aria-labelledby="cmpSetupTitle" hidden>
+        <p class="kicker">Comparación</p>
+        <h2 class="page-title" id="cmpSetupTitle">Compara tus análisis</h2>
+        <p class="page-sub">Elige los análisis y asocia las columnas equivalentes de cada uno.</p>
+        <p class="cmp-msg warn" id="cmpNotice" role="status" hidden></p>
+
+        <div class="card cmp-card">
+          <header class="panel-head"><h3 id="cmpSrcTitle">Análisis a comparar</h3><span class="count-chip" id="cmpSrcCount"></span></header>
+          <div class="cmp-sources" id="cmpSources" role="group" aria-labelledby="cmpSrcTitle"></div>
+        </div>
+
+        <div class="card cmp-card">
+          <header class="panel-head"><h3>Variables a comparar</h3><span class="muted-sm">Solo columnas seleccionadas en cada análisis</span></header>
+          <div id="cmpVars"></div>
+          <button class="btn btn-outline" type="button" id="cmpAddVar">+ Añadir variable</button>
+        </div>
+
+        <footer class="step-foot">
+          <p class="muted-sm" id="cmpFoot" role="status"></p>
+          <button class="btn btn-primary" type="button" id="cmpRun" disabled>Generar comparación</button>
+        </footer>
+      </section>
+
+      <!-- ============ COMPARACIÓN: resultados ============ -->
+      <section class="step" id="cmpResult" aria-labelledby="cmpTitle" hidden>
+        <div class="dash-head">
+          <div>
+            <p class="kicker">Comparación</p>
+            <h2 class="page-title" id="cmpTitle"></h2>
+            <p class="page-sub" id="cmpSub"></p>
+          </div>
+          <div class="cmp-actions">
+            <button class="btn btn-outline" type="button" id="cmpEdit">Cambiar configuración</button>
+            <button class="btn btn-primary" type="button" id="cmpExport">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
+              Exportar gráfico
+            </button>
+          </div>
+        </div>
+        <p class="cmp-msg warn" id="cmpResNotice" role="status" hidden></p>
+
+        <div class="kpis" id="cmpKpis"></div>
+
+        <article class="card chart-card cmp-chart-card">
+          <h3 id="cmpChartTitle"></h3>
+          <p class="chart-sub" id="cmpChartSub"></p>
+          <div class="cmp-scroll"><svg id="cmpChart" role="img" aria-labelledby="cmpChartTitle"></svg></div>
+          <ul class="legend" id="cmpLegend" aria-label="Análisis comparados"></ul>
+        </article>
+
+        <div class="insight">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+          <div>
+            <p class="insight-title" id="cmpInsightTitle"></p>
+            <p class="insight-text" id="cmpInsightText"></p>
+            <ul class="cmp-notes" id="cmpNotes"></ul>
+          </div>
+        </div>
+
+        <section class="card table-card" aria-label="Tabla resumen de la comparación">
+          <table class="data-table">
+            <caption class="cmp-caption" id="cmpCaption"></caption>
+            <thead id="cmpThead"></thead>
+            <tbody id="cmpTbody"></tbody>
+          </table>
+        </section>
+
+        <footer class="dash-foot">
+          <span id="cmpSource"></span>
+          <span>Solo datos agregados · Nombres e identificaciones excluidos</span>
+        </footer>
+      </section>
+    </div></main>
   </div>
+
+  <dialog class="confirm-dialog" id="closeDialog" aria-labelledby="closeTitle" aria-describedby="closeText">
+    <h2 id="closeTitle"></h2>
+    <p id="closeText"></p>
+    <div class="confirm-actions">
+      <button class="btn btn-outline" type="button" id="closeCancel">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="closeOk">Cerrar pestaña</button>
+    </div>
+  </dialog>
 
   <div class="tooltip" id="tooltip" role="status" hidden></div>
   <div class="toast" id="toast" role="alert" hidden></div>
