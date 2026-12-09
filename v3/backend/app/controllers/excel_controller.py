@@ -10,6 +10,8 @@ from app.models.schemas import (
     ChartRequest,
     ChartResponse,
     ColumnMeta,
+    HiddenColumn,
+    HiddenSheetColumns,
     PreviewRequest,
     PreviewResponse,
     QueryRequest,
@@ -94,6 +96,7 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
     total_columns = 0
     total_records = 0
     hidden_total = 0
+    hidden_detail: list[HiddenSheetColumns] = []
 
     for table in raw_tables:
         cols_order, cols_meta, cleaned_cols = _cleaner.profile_sheet(
@@ -103,10 +106,19 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
             rows=table.rows,
         )
         # v3: las columnas con nombres, identificaciones o contactos no se cargan
+        sheet_hidden: list[dict[str, str]] = []
         cols_order, cols_meta, cleaned_cols, hidden = filter_sensitive_columns(
-            cols_order, cols_meta, cleaned_cols, table.rows
+            cols_order, cols_meta, cleaned_cols, table.rows, sheet_hidden
         )
         hidden_total += hidden
+        if sheet_hidden:
+            # v6: se informa el título y el motivo de cada columna oculta (nunca sus valores)
+            hidden_detail.append(
+                HiddenSheetColumns(
+                    sheet_name=table.sheet_name,
+                    columns=[HiddenColumn(**item) for item in sheet_hidden],
+                )
+            )
         if not cols_order:
             continue
 
@@ -179,6 +191,7 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
         total_records=total_records,
         sheets=sheets_meta,
         hidden_columns=hidden_total,
+        hidden_columns_detail=hidden_detail,
     )
 
 

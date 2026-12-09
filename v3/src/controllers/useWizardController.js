@@ -53,6 +53,7 @@ export function useWizardController() {
         totalColumns: response.total_columns,
         totalRecords: response.total_records,
         hiddenColumns: response.hidden_columns || 0,
+        hiddenColumnsDetail: response.hidden_columns_detail || [],
         sheets: response.sheets,
       });
       setPreviewData(null);

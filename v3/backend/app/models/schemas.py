@@ -35,6 +35,16 @@ class SheetMeta(BaseModel):
     columns: list[ColumnMeta] = Field(default_factory=list)
 
 
+class HiddenColumn(BaseModel):
+    name: str    # título de la columna (nunca valores de sus celdas)
+    reason: str  # motivo en lenguaje simple
+
+
+class HiddenSheetColumns(BaseModel):
+    sheet_name: str
+    columns: list[HiddenColumn] = Field(default_factory=list)
+
+
 class UploadResponse(BaseModel):
     file_id: str
     file_name: str
@@ -43,6 +53,8 @@ class UploadResponse(BaseModel):
     total_records: int
     sheets: list[SheetMeta]
     hidden_columns: int = 0  # v3: columnas con datos personales ocultas (solo la cantidad)
+    # v6: títulos de las columnas ocultas por hoja y el motivo (sin valores de celdas)
+    hidden_columns_detail: list[HiddenSheetColumns] = Field(default_factory=list)
 
 
 class SheetSelection(BaseModel):

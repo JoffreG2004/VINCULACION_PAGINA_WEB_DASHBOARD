@@ -1,9 +1,12 @@
 """
 Privacidad: detección y eliminación de columnas con datos personales.
 
-Regla de oro: ante la duda, la columna se OCULTA. Ni sus datos ni su nombre se
-envían al navegador; solo se informa cuántas columnas se ocultaron.
-(Portado de la v2 del prototipo.)
+Una columna se oculta cuando su TÍTULO o su CONTENIDO corresponden a la identidad
+o al contacto de una persona (nombres, cédula, teléfono, correo, dirección...).
+Sus datos nunca se envían al navegador. Sí se informa cuántas columnas se
+ocultaron y, para que el usuario sepa qué quedó fuera, el título de cada una con
+el motivo en lenguaje simple (ver `filter_sensitive_columns`).
+(Portado de la v2 del prototipo; criterios afinados en la v6.)
 """
 from __future__ import annotations
 
@@ -84,33 +87,79 @@ def norm(s) -> str:
 
 # --------------------------------------------------------------------------- #
 # Detección de datos sensibles
-#   Regla de oro: ante la duda, la columna se OCULTA. Sus datos y su nombre
-#   nunca salen del servidor; solo se informa cuántas columnas se ocultaron.
+#   Los datos de una columna oculta nunca salen del servidor. Su título sí se
+#   informa (salvo que el propio título parezca un dato personal).
 # --------------------------------------------------------------------------- #
-SENSITIVE_WORDS = {
-    # identificación
-    "cedula", "ci", "dni", "pasaporte", "ruc", "identificacion", "identidad", "documento",
-    "id", "uuid", "matricula", "codigo", "cod", "placa", "expediente", "historia", "hc",
-    "nui", "nuip", "curp", "rut", "nss", "ssn", "carnet", "credencial",
-    # nombres / personas
-    "nombre", "nombres", "apellido", "apellidos", "name", "names", "surname", "fullname",
-    "representante", "tutor", "padre", "madre", "conyuge", "firma", "paciente", "alumno",
-    "estudiante", "persona", "medico", "doctor", "dr", "dra", "docente", "profesor",
-    "responsable", "encargado", "titular", "propietario", "autor", "evaluador",
-    "psicologo", "enfermero", "enfermera", "usuario", "user", "username", "login",
-    "contacto", "familiar", "acudiente",
-    # contacto / ubicación
-    "correo", "email", "mail", "gmail", "telefono", "celular", "movil", "whatsapp", "phone",
-    "tlf", "telf", "fono", "direccion", "domicilio", "address", "calle", "barrio", "postal",
-    "coordenadas", "latitud", "longitud", "ip", "ubicacion",
-    # credenciales / financiero / otros
-    "password", "contrasena", "clave", "token", "tarjeta", "cuenta", "iban", "foto",
-    "imagen", "observacion", "observaciones", "comentario", "comentarios", "nota_libre",
+# Palabras del título de la columna, agrupadas por el motivo que se le explica
+# al usuario. Una ubicación genérica (centro, sede, lugar de atención) no
+# identifica a una persona; la dirección o el domicilio sí.
+SENSITIVE_WORD_GROUPS = {
+    "identificacion": {
+        "cedula", "ci", "dni", "pasaporte", "ruc", "identificacion", "identidad", "documento",
+        "id", "uuid", "matricula", "codigo", "cod", "placa", "expediente", "historia", "hc",
+        "nui", "nuip", "curp", "rut", "nss", "ssn", "carnet", "credencial",
+    },
+    "persona": {
+        "nombre", "nombres", "apellido", "apellidos", "name", "names", "surname", "fullname",
+        "representante", "tutor", "padre", "madre", "conyuge", "firma", "paciente", "alumno",
+        "estudiante", "persona", "medico", "doctor", "dr", "dra", "docente", "profesor",
+        "responsable", "encargado", "titular", "propietario", "autor", "evaluador",
+        "psicologo", "enfermero", "enfermera", "usuario", "user", "username", "login",
+        "contacto", "familiar", "acudiente",
+    },
+    "contacto": {
+        "correo", "email", "mail", "gmail", "telefono", "celular", "movil", "whatsapp", "phone",
+        "tlf", "telf", "fono", "direccion", "domicilio", "address", "calle", "barrio", "postal",
+        "coordenadas", "latitud", "longitud", "ip",
+    },
+    "credencial": {"password", "contrasena", "clave", "token", "tarjeta", "cuenta", "iban"},
+    "imagen": {"foto", "imagen"},
+    "notas": {"observacion", "observaciones", "comentario", "comentarios", "nota_libre"},
 }
-SENSITIVE_PHRASES = (
-    "fecha nacimiento", "fecha de nacimiento", "nacimiento", "numero de documento",
-    "nro documento", "num documento", "nombre completo", "lugar de nacimiento",
-)
+SENSITIVE_WORDS = set().union(*SENSITIVE_WORD_GROUPS.values())
+
+# Frases del título -> motivo
+SENSITIVE_PHRASE_GROUPS = {
+    "fecha nacimiento": "nacimiento",
+    "fecha de nacimiento": "nacimiento",
+    "nacimiento": "nacimiento",
+    "numero de documento": "identificacion",
+    "nro documento": "identificacion",
+    "num documento": "identificacion",
+    "nombre completo": "persona",
+    "lugar de nacimiento": "nacimiento",
+}
+SENSITIVE_PHRASES = tuple(SENSITIVE_PHRASE_GROUPS)
+
+# Motivo en lenguaje simple (lo lee un médico, no un programador)
+HIDDEN_REASON_TEXT = {
+    "identificacion": "El título indica un número de identificación (cédula, código o historia clínica).",
+    "persona": "El título indica nombres de personas.",
+    "contacto": "El título indica datos de contacto o dirección.",
+    "credencial": "El título indica claves o datos de cuentas.",
+    "imagen": "El título indica fotos o imágenes de personas.",
+    "notas": "El título indica notas escritas a mano, que pueden mencionar a personas.",
+    "nacimiento": "El título indica fecha o lugar de nacimiento.",
+    "valores_cedula": "Sus valores tienen forma de número de cédula.",
+    "valores_ruc": "Sus valores tienen forma de número de RUC.",
+    "valores_correo": "Sus valores son correos electrónicos.",
+    "valores_telefono": "Sus valores tienen forma de número de teléfono.",
+    "valores_numero_largo": "Sus valores son números largos, como códigos o números de cuenta.",
+    "valores_persona": "Sus valores parecen nombres de personas.",
+    "valores_codigo": "Sus valores son códigos que identifican a cada registro.",
+    "valores_numero_registro": "Tiene un número distinto en cada fila, como un número de registro.",
+}
+UNCLEAR_HEADER = "Columna sin título claro"
+
+# Un nombre de persona es casi único por fila; una categoría o un lugar se
+# repiten. Por debajo de esta proporción de valores distintos la columna se
+# considera "de pocos valores que se repiten".
+LOW_CARDINALITY_RATIO = 0.5
+# Proporción de valores distintos a partir de la cual un texto de 2 a 5
+# palabras se toma como "Nombre Apellido" (casi un valor distinto por fila).
+NEAR_UNIQUE_RATIO = 0.8
+# Una categoría que aparece en al menos estas filas no identifica a una persona.
+MIN_REPEATED_ROWS = 3
 
 # Nombres de pila frecuentes (para reconocer columnas con nombres de personas
 # aunque la columna no se llame "nombre", p. ej. "Responsable": "Dr. Juan Pérez").
@@ -141,6 +190,7 @@ RE_PHONE = re.compile(r"^(\+?593|0)?9\d{8}$|^0[2-7]\d{7}$")
 RE_WORDS = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'´.]{2,}(\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'´.]{2,}){1,4}$")
 RE_DIGITS = re.compile(r"[\s\-.]")
 RE_LONGNUM = re.compile(r"\d{6,}")
+RE_DECIMAL = re.compile(r"^[+-]?\d+[.,](\d+)$")
 TITLES = {"dr", "dra", "lic", "ing", "msc", "mg", "phd", "sr", "sra", "srta", "psic", "enf", "abg"}
 
 
@@ -155,12 +205,36 @@ def cedula_valida(d: str) -> bool:
     return (10 - total % 10) % 10 == int(d[9])
 
 
-def sensitive_by_name(col: str) -> bool:
+def identifier_digits(value) -> str:
+    """Dígitos de un valor para compararlo con cédulas, teléfonos o códigos.
+
+    Un valor con parte decimal (24.22, 0,87) es una medida, no un identificador:
+    devuelve "" para que ninguna regla de identificación lo tome en cuenta.
+    Los enteros guardados como 1712345678.0 sí se evalúan."""
+    v = str(value).strip()
+    m = RE_DECIMAL.match(v)
+    if m:
+        if m.group(1).strip("0"):
+            return ""
+        v = re.split(r"[.,]", v)[0]
+    return RE_DIGITS.sub("", v)
+
+
+def name_reason(col: str) -> str | None:
+    """Motivo (clave de HIDDEN_REASON_TEXT) por el que el título es sensible, o None."""
     n = norm(col)
-    if any(p in n for p in SENSITIVE_PHRASES):
-        return True
+    for phrase, reason in SENSITIVE_PHRASE_GROUPS.items():
+        if phrase in n:
+            return reason
     toks = set(n.split()) | set(norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", str(col))).split())
-    return bool(toks & SENSITIVE_WORDS)
+    for reason, words in SENSITIVE_WORD_GROUPS.items():
+        if toks & words:
+            return reason
+    return None
+
+
+def sensitive_by_name(col: str) -> bool:
+    return name_reason(col) is not None
 
 
 def looks_like_person(value: str) -> bool:
@@ -174,68 +248,94 @@ def looks_like_person(value: str) -> bool:
 
 def looks_like_identifier(value: str) -> bool:
     v = str(value).strip()
-    d = RE_DIGITS.sub("", v[:-2] if v.endswith(".0") else v)
+    d = identifier_digits(v)
     return bool(RE_EMAIL.search(v)) or bool(RE_LONGNUM.search(d)) or bool(RE_PHONE.match(d))
 
 
-def sensitive_by_content(s: pd.Series) -> bool:
+def content_reason(s: pd.Series) -> str | None:
+    """Motivo (clave de HIDDEN_REASON_TEXT) por el que el contenido es de identidad
+    o contacto de una persona, o None si no lo es.
+
+    Que una columna tenga texto largo o muchos valores distintos NO es motivo
+    para ocultarla: solo cuenta que sus valores tengan forma de dato personal."""
     vals = s.dropna()
     if vals.empty:
-        return False
+        return None
     # Fechas (de ingreso, aplicación...) no identifican por sí solas; la fecha de
     # nacimiento ya se oculta por el nombre de la columna.
     if pd.api.types.is_datetime64_any_dtype(s) or \
             vals.head(50).map(lambda x: isinstance(x, (datetime, pd.Timestamp))).mean() >= 0.9 or \
             vals.astype(str).head(200).str.match(r"^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}([ T]\d{1,2}:\d{2}(:\d{2})?)?$").mean() >= 0.9:
-        return False
+        return None
     sample = vals.sample(min(len(vals), 400), random_state=0) if len(vals) > 400 else vals
     txt = sample.astype(str).str.strip()
     n = len(txt)
     uniq_ratio = vals.astype(str).nunique() / max(len(vals), 1)
-    digits = txt.map(lambda x: RE_DIGITS.sub("", x[:-2] if x.endswith(".0") else x))
+    digits = txt.map(identifier_digits)
 
     if digits.map(lambda d: (len(d) == 10 and cedula_valida(d)) or (len(d) == 9 and cedula_valida("0" + d))).mean() >= 0.3:
-        return True                                   # cédulas
+        return "valores_cedula"
     if digits.map(lambda d: len(d) == 13 and d.isdigit()).mean() >= 0.3:
-        return True                                   # RUC
+        return "valores_ruc"
     if txt.map(lambda x: bool(RE_EMAIL.search(x))).mean() >= 0.2:
-        return True                                   # correos
+        return "valores_correo"
     if digits.map(lambda d: bool(RE_PHONE.match(d)) or bool(RE_PHONE.match("0" + d))).mean() >= 0.3:
-        return True                                   # teléfonos
+        return "valores_telefono"
     if digits.map(lambda d: d.isdigit() and len(d) >= 7).mean() >= 0.3:
-        return True                                   # números largos (códigos, cuentas)
+        return "valores_numero_largo"             # códigos, cuentas
 
     if not pd.api.types.is_numeric_dtype(s):
-        if txt.map(looks_like_person).mean() >= 0.3:
-            return True                               # nombres de personas
-        if txt.map(lambda x: bool(RE_WORDS.match(x))).mean() >= 0.6 and uniq_ratio >= 0.5:
-            return True                               # texto tipo "Nombre Apellido" muy variado
-        if txt.str.len().mean() > 40:
-            return True                               # texto libre
-        if uniq_ratio > 0.6 and vals.astype(str).nunique() > 12:
-            return True                               # casi un valor distinto por persona
+        # Pocos valores que se repiten en muchas filas son categorías o lugares,
+        # no personas, aunque alguno coincida con un nombre de pila.
+        if uniq_ratio >= LOW_CARDINALITY_RATIO and txt.map(looks_like_person).mean() >= 0.3:
+            return "valores_persona"
+        if txt.map(lambda x: bool(RE_WORDS.match(x))).mean() >= 0.6 and uniq_ratio >= NEAR_UNIQUE_RATIO:
+            return "valores_persona"              # "Nombre Apellido": casi un valor distinto por fila
         if txt.str.match(r"^[A-Za-z]{0,4}[-_ ]?\d{3,}$").mean() >= 0.5:
-            return True                               # códigos tipo "EST-00123"
+            return "valores_codigo"               # códigos tipo "EST-00123"
     else:
         num = pd.to_numeric(vals, errors="coerce").dropna()
         if len(num) > 10 and uniq_ratio >= 0.95 and (num % 1 == 0).all():
             srt = num.sort_values()
             if (srt.diff().dropna() == 1).mean() >= 0.8 or srt.abs().median() >= 1000:
-                return True                           # entero distinto por fila = ID
-    return False
+                return "valores_numero_registro"  # entero distinto por fila = ID
+    return None
+
+
+def sensitive_by_content(s: pd.Series) -> bool:
+    return content_reason(s) is not None
+
+
+def safe_hidden_header(col, position: int) -> str:
+    """Título de una columna oculta que sí puede mostrarse al usuario.
+
+    Si la fila de encabezados se detectó mal, el "título" puede ser el dato de
+    una persona (un nombre, una cédula, un teléfono, un correo). En ese caso no
+    se envía el texto: solo la posición de la columna."""
+    text = str(col)
+    if looks_like_identifier(text) or looks_like_person(text):
+        return f"{UNCLEAR_HEADER} (posición {position})"
+    return clean_text(text, 80)
 
 
 
 # --------------------------------------------------------------------------- #
 # Integración con el flujo de Enrique (mínima): quitar columnas sensibles
 # --------------------------------------------------------------------------- #
-def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows):
+def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_details=None):
     """Quita columnas con nombres/identificaciones/contactos. No renombra ni cambia nada más.
-    Devuelve (orden, meta, valores_limpios, cantidad_ocultas)."""
+    Devuelve (orden, meta, valores_limpios, cantidad_ocultas).
+
+    Si se pasa la lista `hidden_details`, se le agrega por cada columna oculta
+    {"name": título que puede mostrarse, "reason": motivo en lenguaje simple}.
+    Nunca se agregan valores de las celdas."""
     hidden_bases: set[str] = set()
     order, meta_out, clean_out, hidden = [], {}, {}, 0
+    position = 0
     for col in cols_order:
         meta = cols_meta[col]
+        if not meta.get("is_derived"):
+            position += 1
         if meta.get("is_derived"):
             base = str(col).split(" (Valor")[0]
             if base in hidden_bases:
@@ -246,16 +346,34 @@ def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows):
         s = pd.Series(raw, dtype=object)
         if meta.get("inferred_type") == "numeric":
             s = pd.to_numeric(s, errors="coerce")
-        if sensitive_by_name(col) or sensitive_by_content(s):
+        reason = name_reason(col) or content_reason(s)
+        if reason:
             hidden += 1
             hidden_bases.add(col)
+            if hidden_details is not None:
+                hidden_details.append({
+                    "name": safe_hidden_header(col, position),
+                    "reason": HIDDEN_REASON_TEXT[reason],
+                })
             continue
         values = cleaned_cols[col]
         meta = dict(meta)
         if meta.get("inferred_type") == "categorical":
-            # una categoría que parezca nombre o identificación se manda a "Otros"
-            values = [None if v is None else ("Otros" if looks_like_identifier(str(v)) or looks_like_person(str(v)) else v)
-                      for v in values]
+            # Una categoría que parezca identificación se manda a "Otros". Una que
+            # parezca nombre de persona también, salvo que la columna sea de pocos
+            # valores que se repiten y esa categoría aparezca en varias filas: ahí
+            # es un lugar o un grupo (p. ej. un centro), no una persona.
+            counts = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
+            low_cardinality = len(counts) / max(int(counts.sum()), 1) < LOW_CARDINALITY_RATIO
+
+            def _is_personal_category(v) -> bool:
+                if looks_like_identifier(str(v)):
+                    return True
+                if not looks_like_person(str(v)):
+                    return False
+                return not (low_cardinality and counts.get(v, 0) >= MIN_REPEATED_ROWS)
+
+            values = [None if v is None else ("Otros" if _is_personal_category(v) else v) for v in values]
             vc = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
             vals = sorted([str(v) for v in vc.index[:300] if v != "Otros"], key=str.casefold)
             if "Otros" in vc.index:

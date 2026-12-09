@@ -22,7 +22,7 @@ con las mejoras pedidas encima. Su versión original queda intacta en `analisis-
 ## Protección de datos personales (agregado mínimo)
 
 - Las columnas con nombres, cédulas, teléfonos, correos, médicos responsables, códigos, etc. **no se cargan**
-  (ni en la previsualización ni en los gráficos). El paso 2 solo indica cuántas se ocultaron.
+  (ni en la previsualización ni en los gráficos). El paso 2 indica cuántas se ocultaron y permite ver el título de cada una con el motivo (nunca sus valores).
 - En los gráficos, los grupos con **menos de 3 personas se ocultan** (aparecen como «<3»).
 - Se quitó `"*"` de CORS, se limitó el archivo a 10 MB y los errores ya no muestran detalles internos.
 
