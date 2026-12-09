@@ -83,6 +83,12 @@ export function ChartView({ builder, menuLabel, onToast }) {
         </div>
       )}
 
+      {builder.notice && (
+        <p role="status" className="mt-5 text-xs text-[#7a4300] bg-[#fff2e2] border border-[#f3d3a6] rounded-xl px-3.5 py-2.5">
+          {builder.notice}
+        </p>
+      )}
+
       <div ref={ref} className="mt-5 bg-white rounded-2xl border border-[#c9dceb] p-6 shadow-sm relative min-w-0">
         {loading && <Loader2 data-no-export className="absolute right-5 top-5 w-4 h-4 text-[#1d5b90] animate-spin" />}
         <div>

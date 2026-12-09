@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchQuery } from '../services/excelApi';
 import { lowerName as lower1 } from '../views/builder/text';
+import { missingColumns } from './hiddenColumns';
 
 /**
  * v3 · Controlador del constructor de gráficos tipo Power BI.
@@ -143,6 +144,7 @@ export function useChartBuilder({ fileId, groupedSelected }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [board, setBoard] = useState([]);
+  const [notice, setNotice] = useState('');
   const abortRef = useRef(null);
 
   const columns = useMemo(
@@ -160,6 +162,19 @@ export function useChartBuilder({ fileId, groupedSelected }) {
         return fd.length ? `Filtros: ${fd.join(' · ')}` : 'Sin filtros · todos los registros';
       })()
     : '';
+
+  // v6 · si el gráfico usa una columna que ya no está entre las elegidas (por
+  // ejemplo, se volvió a ocultar), se vuelve al gráfico inicial y se avisa.
+  useEffect(() => {
+    if (!config) return;
+    const sheetGroup = groups.find((g) => g.sheet === config.sheet_name);
+    const missing = missingColumns(config, sheetGroup ? sheetGroup.columns.map((c) => c.name) : []);
+    if (missing.length === 0) return;
+    setConfig(defaultConfig(groups));
+    setNotice(
+      `Este gráfico usaba ${missing.map((n) => `«${n}»`).join(', ')}, que ya no está entre las columnas elegidas. Se muestra un gráfico nuevo.`
+    );
+  }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cambiar cualquier opción: si el título venía de una idea, se vuelve a generar solo
   const update = useCallback((patch) => {
@@ -266,6 +281,6 @@ export function useChartBuilder({ fileId, groupedSelected }) {
 
   return {
     groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter,
-    loadConfig, result, loading, error, title, subtitle, board, pin, unpin, seriesOrder, labelOrder,
+    loadConfig, result, loading, error, title, subtitle, board, pin, unpin, seriesOrder, labelOrder, notice,
   };
 }

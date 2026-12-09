@@ -2,18 +2,15 @@
 
 Todos los datos son sintéticos (inventados por código). Cada prueba cubre un
 criterio: qué deja de ocultarse sin ser personal y qué debe seguir oculto.
+
+Solo se usan funciones que ya existían antes de la v6, para que estas pruebas
+describan el COMPORTAMIENTO del filtro y no la forma de llamarlo. La lista de
+columnas ocultas que ve el usuario se prueba en test_columnas_ocultas.py.
 """
-import io
-
-import openpyxl
 import pytest
-from fastapi.testclient import TestClient
 
-from app.main import app
 from app.services import privacy
 from app.services.data_cleaner import DataCleaner
-
-client = TestClient(app)
 
 NOMBRES = ["Ana", "Luis", "Carmen", "Pedro", "Sofia", "Diego", "Laura", "Mateo", "Paula", "Jorge"]
 APELLIDOS = ["Torres", "Paredes", "Viteri", "Salazar", "Cevallos", "Andrade", "Mora", "Benitez"]
@@ -40,9 +37,8 @@ def _filtrar(columnas: dict[str, list]):
     n = len(next(iter(columnas.values())))
     rows = [{c: columnas[c][i] for c in nombres} for i in range(n)]
     order, meta, cleaned = DataCleaner().profile_sheet("Hoja", nombres, set(), rows)
-    detalle: list[dict] = []
-    visibles, meta_v, limpio, ocultas = privacy.filter_sensitive_columns(order, meta, cleaned, rows, detalle)
-    return {"visibles": visibles, "meta": meta_v, "valores": limpio, "ocultas": ocultas, "detalle": detalle}
+    visibles, meta_v, limpio, ocultas = privacy.filter_sensitive_columns(order, meta, cleaned, rows)
+    return {"visibles": visibles, "meta": meta_v, "valores": limpio, "ocultas": ocultas}
 
 
 # --------------------------------------------------------------------------- #
@@ -68,15 +64,14 @@ def test_decimal_escrito_como_texto_tampoco_se_oculta():
     assert "Medida" in r["visibles"]
 
 
-@pytest.mark.parametrize("valor, esperado", [
-    ("24.221453287", ""),          # medida: no aporta dígitos
-    ("0,87", ""),
-    ("1712345678.0", "1712345678"),  # entero guardado como decimal .0
-    ("099-123-4567", "0991234567"),
-    ("17.123.456-7", "171234567"),
-])
-def test_digitos_de_identificador(valor, esperado):
-    assert privacy.identifier_digits(valor) == esperado
+@pytest.mark.parametrize("medida", ["24.221453287", "0,8712345678", "1234567.891"])
+def test_un_decimal_no_tiene_forma_de_identificador(medida):
+    assert not privacy.looks_like_identifier(medida)
+
+
+@pytest.mark.parametrize("identificador", ["1712345678", "1712345678.0", "099-123-4567", "17.123.456-7"])
+def test_un_entero_largo_sigue_teniendo_forma_de_identificador(identificador):
+    assert privacy.looks_like_identifier(identificador)
 
 
 def test_ubicacion_de_pocos_lugares_se_puede_agrupar():
@@ -147,7 +142,6 @@ def test_cedulas_se_ocultan_por_contenido_aunque_el_titulo_no_lo_diga():
     como_numero = _filtrar({"Dato A": [float(_cedula(i)) for i in range(20)], "Edad": _edades(20)})
     assert "Dato A" not in como_texto["visibles"]
     assert "Dato A" not in como_numero["visibles"]
-    assert como_texto["detalle"][0]["reason"] == privacy.HIDDEN_REASON_TEXT["valores_cedula"]
 
 
 def test_telefonos_y_correos_se_ocultan_por_contenido():
@@ -163,12 +157,11 @@ def test_nombres_de_personas_se_ocultan_aunque_el_titulo_no_lo_diga():
     personas = [f"{NOMBRES[i % 10]} {APELLIDOS[i % 8]} {APELLIDOS[(i + 3) % 8]}" for i in range(24)]
     r = _filtrar({"Atendido": personas, "Edad": _edades(24)})
     assert "Atendido" not in r["visibles"]
-    assert r["detalle"][0]["reason"] == privacy.HIDDEN_REASON_TEXT["valores_persona"]
 
 
 def test_apellidos_casi_unicos_se_ocultan_aunque_el_titulo_no_lo_diga():
     apellidos = [f"{APELLIDOS[i % 8]} {APELLIDOS[(i * 3 + 1) % 8]}{'' if i < 8 else 'z'}" for i in range(16)]
-    assert len(set(apellidos)) / len(apellidos) >= privacy.NEAR_UNIQUE_RATIO
+    assert len(set(apellidos)) / len(apellidos) >= 0.8   # casi un valor distinto por fila
     r = _filtrar({"Dato D": apellidos, "Edad": _edades(16)})
     assert "Dato D" not in r["visibles"]
 
@@ -180,71 +173,3 @@ def test_categoria_poco_frecuente_con_forma_de_nombre_va_a_otros():
     assert "Equipo" in r["visibles"]
     assert "maria lopez" not in {v.casefold() for v in r["meta"]["Equipo"]["values"]}
     assert "Otros" in r["valores"]["Equipo"]
-
-
-# --------------------------------------------------------------------------- #
-# Lista de columnas ocultas que ve el usuario (solo títulos y motivo)
-# --------------------------------------------------------------------------- #
-def _excel_con_datos_personales() -> bytes:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Sede Norte"
-    ws.append(["N°", "NOMBRES", "CÉDULA", "Edad", "Indice calculado", "Ubicación"])
-    for i in range(1, 16):
-        ws.append([i, f"{NOMBRES[i % 10]} {APELLIDOS[i % 8]}", _cedula(i), 25 + (i * 7) % 9,
-                   18.5 + i * 0.731234567891, ["San Rafael", "Santa Rosa", "La Merced"][i % 3]])
-    ws2 = wb.create_sheet("Sede Sur")
-    ws2.append(["Teléfono", "Edad", "Estado"])
-    for i in range(1, 13):
-        ws2.append([f"09{80000000 + i * 1237:08d}", 25 + (i * 7) % 9, ["Activo", "Inactivo"][i % 2]])
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-
-def test_la_carga_informa_titulos_ocultos_por_hoja_sin_valores():
-    r = client.post("/api/excel/inspect", files={"file": ("personales.xlsx", _excel_con_datos_personales())})
-    assert r.status_code == 200
-    data = r.json()
-
-    detalle = {s["sheet_name"]: s["columns"] for s in data["hidden_columns_detail"]}
-    assert [c["name"] for c in detalle["Sede Norte"]] == ["N°", "NOMBRES", "CÉDULA"]
-    assert [c["name"] for c in detalle["Sede Sur"]] == ["Teléfono"]
-    assert sum(len(cols) for cols in detalle.values()) == data["hidden_columns"] == 4   # el campo anterior se conserva
-    motivos = {c["name"]: c["reason"] for c in detalle["Sede Norte"]}
-    assert motivos["NOMBRES"] == privacy.HIDDEN_REASON_TEXT["persona"]
-    assert motivos["CÉDULA"] == privacy.HIDDEN_REASON_TEXT["identificacion"]
-    assert all(c["reason"] in privacy.HIDDEN_REASON_TEXT.values() for cols in detalle.values() for c in cols)
-
-    # Las columnas clínicas y la ubicación quedan visibles en la hoja
-    norte = next(s for s in data["sheets"] if s["sheet_name"] == "Sede Norte")
-    assert {c["name"] for c in norte["columns"]} == {"Edad", "Indice calculado", "Ubicación"}
-
-    # Ningún valor de una celda oculta viaja en la respuesta
-    texto = r.text
-    assert _cedula(1) not in texto and _cedula(7) not in texto
-    assert "0980001237" not in texto
-    assert f"{NOMBRES[1]} {APELLIDOS[1]}" not in texto
-
-
-@pytest.mark.parametrize("titulo_mal_detectado", [
-    "Maria Lopez", "Dr. Juan Paredes", _cedula(3), "0991234567", "persona1@ejemplo.org",
-])
-def test_titulo_con_forma_de_dato_personal_no_se_muestra(titulo_mal_detectado):
-    """Si la fila de encabezados se detectó mal, el 'título' puede ser un dato."""
-    mostrado = privacy.safe_hidden_header(titulo_mal_detectado, 4)
-    assert mostrado == f"{privacy.UNCLEAR_HEADER} (posición 4)"
-    assert titulo_mal_detectado not in mostrado
-
-
-def test_titulo_normal_se_muestra_tal_cual():
-    assert privacy.safe_hidden_header("FECHA DE NACIMIENTO", 2) == "FECHA DE NACIMIENTO"
-    assert privacy.safe_hidden_header("N°", 1) == "N°"
-
-
-def test_la_firma_anterior_del_filtro_sigue_funcionando():
-    """Quien llama sin la lista de detalle recibe lo mismo que antes (4 valores)."""
-    rows = [{"NOMBRES": f"{NOMBRES[i % 10]} {APELLIDOS[i % 8]}", "Edad": 25 + (i * 7) % 9} for i in range(12)]
-    order, meta, cleaned = DataCleaner().profile_sheet("Hoja", ["NOMBRES", "Edad"], set(), rows)
-    visibles, _, _, ocultas = privacy.filter_sensitive_columns(order, meta, cleaned, rows)
-    assert visibles == ["Edad"] and ocultas == 1

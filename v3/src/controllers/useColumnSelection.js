@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback } from 'react';
+import { reconcileColumns } from './hiddenColumns';
 
 function groupColumnsByOrderedSheets(columns, sheetOrder) {
   const orderIndex = new Map(sheetOrder.map((name, idx) => [name, idx]));
@@ -204,6 +205,40 @@ export function useColumnSelection() {
     [selectedColumns]
   );
 
+  // v6 · columnas ocultas que el usuario habilita o vuelve a ocultar.
+  // Devuelve los nombres que salieron de la selección.
+  const applyHiddenColumns = useCallback(
+    (hiddenSheets) => {
+      const next = reconcileColumns(availableColumns, selectedColumns, hiddenSheets);
+      const added = next.available.filter((c) => c.enabledByUser && !availableColumns.some((a) => a.id === c.id));
+      setAvailableColumns(next.available);
+      setSelectedColumns(next.selected);
+      if (added.length > 0) {
+        const bySheet = Object.fromEntries(hiddenSheets.map((s) => [s.sheet_name, s]));
+        const names = [...new Set(added.map((c) => c.sheet))];
+        // Una hoja que tenía todas sus columnas ocultas aparece al habilitar una
+        setSheetOrder((prev) => [...prev, ...names.filter((n) => !prev.includes(n))]);
+        setSheetMetaByName((prev) => {
+          const meta = { ...prev };
+          names.forEach((n) => {
+            if (!meta[n] && bySheet[n]) {
+              meta[n] = {
+                header_row: bySheet[n].header_row,
+                total_rows: bySheet[n].total_rows,
+                is_possible_summary_sheet: bySheet[n].is_possible_summary_sheet,
+                warnings: bySheet[n].warnings || [],
+              };
+            }
+          });
+          return meta;
+        });
+        setOpenAvailableSheets((prev) => ({ ...prev, ...Object.fromEntries(names.map((n) => [n, true])) }));
+      }
+      return next.removedFromSelection;
+    },
+    [availableColumns, selectedColumns]
+  );
+
   const filteredAvailableColumns = useMemo(() => {
     const normalized = searchQuery.trim().toLowerCase();
     if (!normalized) return availableColumns;
@@ -273,6 +308,7 @@ export function useColumnSelection() {
     moveAllToAvailable,
     moveIdsToSelected,
     moveIdsToAvailable,
+    applyHiddenColumns,
     checkedAvailableCount,
     checkedSelectedCount,
     selectedSheetsCount,

@@ -57,6 +57,43 @@ class UploadResponse(BaseModel):
     hidden_columns_detail: list[HiddenSheetColumns] = Field(default_factory=list)
 
 
+# --------------------------------------------------------------------------- #
+# v6 · Columnas ocultas por defecto que el usuario puede habilitar
+# --------------------------------------------------------------------------- #
+class HiddenColumnChange(BaseModel):
+    column_id: str = Field(max_length=64)
+    visible: bool
+
+
+class HiddenColumnsRequest(BaseModel):
+    file_id: str = Field(max_length=64)
+    changes: list[HiddenColumnChange] = Field(default_factory=list, max_length=200)
+
+
+class HiddenColumnState(BaseModel):
+    id: str       # identificador opaco (no es el título)
+    name: str     # título que puede mostrarse
+    reason: str
+    can_enable: bool = False  # False: identidad o contacto; el servidor rechaza habilitarla
+    enabled: bool = False
+    # Solo cuando está habilitada: sus columnas, listas para el Paso 2
+    columns: list[ColumnMeta] = Field(default_factory=list)
+
+
+class HiddenSheetState(BaseModel):
+    sheet_name: str
+    header_row: int
+    total_rows: int
+    is_possible_summary_sheet: bool = False
+    warnings: list[str] = Field(default_factory=list)
+    columns: list[HiddenColumnState] = Field(default_factory=list)
+
+
+class HiddenColumnsResponse(BaseModel):
+    sheets: list[HiddenSheetState] = Field(default_factory=list)
+    enabled_count: int = 0
+
+
 class SheetSelection(BaseModel):
     sheet_name: str
     columns: list[str]

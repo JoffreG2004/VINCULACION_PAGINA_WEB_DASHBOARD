@@ -1,5 +1,6 @@
 import { useWizardController } from './controllers/useWizardController';
 import { useColumnSelection } from './controllers/useColumnSelection';
+import { useHiddenColumns } from './controllers/useHiddenColumns';
 import { MainLayout } from './views/layout/MainLayout';
 import { UploadView } from './views/UploadView';
 import { SelectColumnsView } from './views/SelectColumnsView';
@@ -9,6 +10,10 @@ import { DashboardView } from './views/DashboardView';
 export function App() {
   const wizard = useWizardController();
   const columnSelection = useColumnSelection();
+  const hiddenColumns = useHiddenColumns({
+    fileId: wizard.fileId,
+    onChange: columnSelection.applyHiddenColumns,
+  });
 
   const onFileUpload = (file) => {
     wizard.handleFileUpload(file, columnSelection.initFromUpload);
@@ -33,6 +38,7 @@ export function App() {
         <SelectColumnsView
           fileInfo={wizard.fileInfo}
           columnState={columnSelection}
+          hiddenColumns={hiddenColumns}
           isLoadingPreview={wizard.isLoadingPreview}
           previewError={wizard.previewError}
           onBack={wizard.prevStep}

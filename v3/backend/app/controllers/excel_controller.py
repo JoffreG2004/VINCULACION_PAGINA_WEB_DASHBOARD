@@ -11,6 +11,8 @@ from app.models.schemas import (
     ChartResponse,
     ColumnMeta,
     HiddenColumn,
+    HiddenColumnsRequest,
+    HiddenColumnsResponse,
     HiddenSheetColumns,
     PreviewRequest,
     PreviewResponse,
@@ -22,6 +24,13 @@ from app.models.schemas import (
 from app.services.chart_engine import chart_engine
 from app.services.data_cleaner import DataCleaner
 from app.services.excel_parser import ExcelStructureDetector
+from app.services.hidden_columns import (
+    HiddenColumnError,
+    HiddenColumnLocked,
+    apply_changes,
+    build_hidden_columns,
+    describe,
+)
 from app.services.privacy import filter_sensitive_columns
 from app.services.query_engine import QueryError, query_session
 from app.services.session_store import (
@@ -97,6 +106,7 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
     total_records = 0
     hidden_total = 0
     hidden_detail: list[HiddenSheetColumns] = []
+    pending_sheets: dict[str, ParsedSheetData] = {}
 
     for table in raw_tables:
         cols_order, cols_meta, cleaned_cols = _cleaner.profile_sheet(
@@ -106,20 +116,37 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
             rows=table.rows,
         )
         # v3: las columnas con nombres, identificaciones o contactos no se cargan
-        sheet_hidden: list[dict[str, str]] = []
+        sheet_hidden: list[dict[str, Any]] = []
+        full_order, full_meta, full_cleaned = cols_order, cols_meta, cleaned_cols
         cols_order, cols_meta, cleaned_cols, hidden = filter_sensitive_columns(
             cols_order, cols_meta, cleaned_cols, table.rows, sheet_hidden
         )
+        # v6: las columnas ocultas se conservan aparte en la sesión en memoria,
+        # por si el usuario decide habilitar alguna. Ningún otro endpoint las lee.
+        hidden_columns = build_hidden_columns(sheet_hidden, full_meta, full_cleaned, table.rows, _serialize_cell)
         hidden_total += hidden
         if sheet_hidden:
             # v6: se informa el título y el motivo de cada columna oculta (nunca sus valores)
             hidden_detail.append(
                 HiddenSheetColumns(
                     sheet_name=table.sheet_name,
-                    columns=[HiddenColumn(**item) for item in sheet_hidden],
+                    columns=[HiddenColumn(name=item["name"], reason=item["reason"]) for item in sheet_hidden],
                 )
             )
         if not cols_order:
+            if hidden_columns:
+                pending_sheets[table.sheet_name] = ParsedSheetData(
+                    sheet_name=table.sheet_name,
+                    header_row=table.header_row,
+                    is_possible_summary_sheet=table.is_possible_summary_sheet,
+                    warnings=list(table.warnings),
+                    columns_order=[],
+                    columns_meta={},
+                    raw_rows=[{} for _ in table.rows],
+                    cleaned_columns={},
+                    hidden=hidden_columns,
+                    full_order=list(full_order),
+                )
             continue
 
         # Build rows including derived columns so preview works for both original and derived columns
@@ -149,6 +176,8 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
             columns_meta=cols_meta,
             raw_rows=enriched_rows,
             cleaned_columns=cleaned_cols,
+            hidden=hidden_columns,
+            full_order=list(full_order),
         )
         session_sheets[table.sheet_name] = parsed_sheet
         sheet_order.append(table.sheet_name)
@@ -178,6 +207,8 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
         created_at=0.0,
         sheets=session_sheets,
         sheet_order=sheet_order,
+        pending_sheets=pending_sheets,
+        all_sheet_order=[t.sheet_name for t in raw_tables],
     )
     import time as _time
     session.created_at = _time.time()
@@ -274,3 +305,34 @@ async def query_chart(req: QueryRequest) -> dict:
         return query_session(session, req.model_dump())
     except QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hidden-columns", response_model=HiddenColumnsResponse)
+async def hidden_columns(req: HiddenColumnsRequest) -> HiddenColumnsResponse:
+    """v6 · Columnas que el sistema ocultó por defecto. Sin cambios devuelve su
+    estado; con cambios habilita o vuelve a ocultar las indicadas. Lo habilitado
+    vale para este archivo, vive en la sesión en memoria y se pierde al expirar.
+    Las columnas de identidad o contacto no se habilitan."""
+    session = session_store.get(req.file_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
+        )
+    try:
+        apply_changes(session, [(c.column_id, c.visible) for c in req.changes], _serialize_cell)
+    except HiddenColumnError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Esa columna no existe en este archivo. Vuelve a cargar el Excel e inténtalo de nuevo.",
+        ) from exc
+    except HiddenColumnLocked as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Esta columna identifica o permite contactar a una persona y no se puede mostrar.",
+        ) from exc
+    sheets = describe(session)
+    return HiddenColumnsResponse(
+        sheets=sheets,
+        enabled_count=sum(1 for s in sheets for c in s["columns"] if c["enabled"]),
+    )

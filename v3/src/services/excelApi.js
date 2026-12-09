@@ -65,6 +65,22 @@ export async function fetchChartData(payload) {
   return response.json();
 }
 
+// v6 · Columnas ocultas por defecto: sin cambios devuelve su estado; con cambios
+// habilita o vuelve a ocultar ([{ column_id, visible }]).
+export async function fetchHiddenColumns(fileId, changes = []) {
+  const response = await fetch(`${API_BASE_URL}/api/excel/hidden-columns`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file_id: fileId, changes }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseErrorResponse(response));
+  }
+
+  return response.json();
+}
+
 // v3 · Constructor de gráficos tipo Power BI (X, Y, dividir por, filtros, Top N)
 export async function fetchQuery(payload, signal) {
   const response = await fetch(`${API_BASE_URL}/api/excel/query`, {

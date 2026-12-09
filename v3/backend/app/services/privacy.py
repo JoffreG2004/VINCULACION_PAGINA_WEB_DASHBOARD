@@ -1,11 +1,14 @@
 """
-Privacidad: detección y eliminación de columnas con datos personales.
+Privacidad: detección de columnas con datos personales.
 
-Una columna se oculta cuando su TÍTULO o su CONTENIDO corresponden a la identidad
-o al contacto de una persona (nombres, cédula, teléfono, correo, dirección...).
-Sus datos nunca se envían al navegador. Sí se informa cuántas columnas se
-ocultaron y, para que el usuario sepa qué quedó fuera, el título de cada una con
-el motivo en lenguaje simple (ver `filter_sensitive_columns`).
+Una columna se oculta POR DEFECTO cuando su TÍTULO o su CONTENIDO corresponden a
+la identidad o al contacto de una persona (nombres, cédula, teléfono, correo,
+dirección...). Mientras está oculta, sus datos no se envían al navegador: solo
+se informa cuántas se ocultaron y el título de cada una con el motivo en
+lenguaje simple (ver `filter_sensitive_columns`). El usuario puede habilitar
+de forma explícita algunas columnas ocultas, nunca las que identifican o
+permiten contactar a una persona (ver `ENABLEABLE_REASONS` y
+`services/hidden_columns.py`).
 (Portado de la v2 del prototipo; criterios afinados en la v6.)
 """
 from __future__ import annotations
@@ -132,24 +135,33 @@ SENSITIVE_PHRASE_GROUPS = {
 SENSITIVE_PHRASES = tuple(SENSITIVE_PHRASE_GROUPS)
 
 # Motivo en lenguaje simple (lo lee un médico, no un programador)
+# Cada motivo cabe en una sola línea corta.
 HIDDEN_REASON_TEXT = {
-    "identificacion": "El título indica un número de identificación (cédula, código o historia clínica).",
+    "identificacion": "El título indica un número de identificación.",
     "persona": "El título indica nombres de personas.",
     "contacto": "El título indica datos de contacto o dirección.",
     "credencial": "El título indica claves o datos de cuentas.",
-    "imagen": "El título indica fotos o imágenes de personas.",
-    "notas": "El título indica notas escritas a mano, que pueden mencionar a personas.",
+    "imagen": "El título indica fotos de personas.",
+    "notas": "El título indica notas escritas a mano.",
     "nacimiento": "El título indica fecha o lugar de nacimiento.",
-    "valores_cedula": "Sus valores tienen forma de número de cédula.",
-    "valores_ruc": "Sus valores tienen forma de número de RUC.",
+    "valores_cedula": "Sus valores parecen números de cédula.",
+    "valores_ruc": "Sus valores parecen números de RUC.",
     "valores_correo": "Sus valores son correos electrónicos.",
-    "valores_telefono": "Sus valores tienen forma de número de teléfono.",
-    "valores_numero_largo": "Sus valores son números largos, como códigos o números de cuenta.",
+    "valores_telefono": "Sus valores parecen números de teléfono.",
+    "valores_numero_largo": "Sus valores son números largos, como códigos.",
     "valores_persona": "Sus valores parecen nombres de personas.",
-    "valores_codigo": "Sus valores son códigos que identifican a cada registro.",
-    "valores_numero_registro": "Tiene un número distinto en cada fila, como un número de registro.",
+    "valores_codigo": "Sus valores son códigos de cada registro.",
+    "valores_numero_registro": "Tiene un número distinto en cada fila.",
 }
 UNCLEAR_HEADER = "Columna sin título claro"
+
+# Motivos por los que una columna oculta SÍ puede habilitarla el usuario. Todo
+# lo demás (nombres, identificaciones, teléfono, correo, dirección, claves) no
+# se habilita aunque el navegador lo pida.
+ENABLEABLE_REASONS = {
+    "notas", "nacimiento", "imagen",
+    "valores_numero_largo", "valores_codigo", "valores_numero_registro",
+}
 
 # Un nombre de persona es casi único por fila; una categoría o un lugar se
 # repiten. Por debajo de esta proporción de valores distintos la columna se
@@ -322,14 +334,55 @@ def safe_hidden_header(col, position: int) -> str:
 # --------------------------------------------------------------------------- #
 # Integración con el flujo de Enrique (mínima): quitar columnas sensibles
 # --------------------------------------------------------------------------- #
+def finish_visible_column(meta: dict, values: list) -> tuple[dict, list]:
+    """Deja una columna lista para mostrarse: categorías con forma de dato
+    personal agrupadas en "Otros", valores para filtros y rangos. Es el mismo
+    cierre para una columna visible desde la carga y para una habilitada después."""
+    meta = dict(meta)
+    if meta.get("inferred_type") == "categorical":
+        # Una categoría que parezca identificación se manda a "Otros". Una que
+        # parezca nombre de persona también, salvo que la columna sea de pocos
+        # valores que se repiten y esa categoría aparezca en varias filas: ahí
+        # es un lugar o un grupo (p. ej. un centro), no una persona.
+        counts = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
+        low_cardinality = len(counts) / max(int(counts.sum()), 1) < LOW_CARDINALITY_RATIO
+
+        def _is_personal_category(v) -> bool:
+            if looks_like_identifier(str(v)):
+                return True
+            if not looks_like_person(str(v)):
+                return False
+            return not (low_cardinality and counts.get(v, 0) >= MIN_REPEATED_ROWS)
+
+        values = [None if v is None else ("Otros" if _is_personal_category(v) else v) for v in values]
+        vc = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
+        vals = sorted([str(v) for v in vc.index[:300] if v != "Otros"], key=str.casefold)
+        if "Otros" in vc.index:
+            vals.append("Otros")
+        meta["values"] = vals
+    elif meta.get("inferred_type") == "numeric":
+        num = pd.to_numeric(pd.Series(values, dtype=object), errors="coerce").dropna()
+        if len(num):
+            meta["min"], meta["max"] = float(num.min()), float(num.max())
+    elif meta.get("inferred_type") == "date":
+        dt = pd.to_datetime(pd.Series(values, dtype=object), errors="coerce").dropna()
+        if len(dt):
+            meta["min"], meta["max"] = dt.min().strftime("%Y-%m-%d"), dt.max().strftime("%Y-%m-%d")
+    return meta, values
+
+
 def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_details=None):
     """Quita columnas con nombres/identificaciones/contactos. No renombra ni cambia nada más.
     Devuelve (orden, meta, valores_limpios, cantidad_ocultas).
 
     Si se pasa la lista `hidden_details`, se le agrega por cada columna oculta
-    {"name": título que puede mostrarse, "reason": motivo en lenguaje simple}.
+    {"name": título que puede mostrarse, "reason": motivo en lenguaje simple}
+    y, solo para uso interno del servidor, "column" (título real), "derived"
+    (columnas calculadas a partir de ella, que quedan fuera con ella) y
+    "can_enable" (si el usuario puede habilitarla).
     Nunca se agregan valores de las celdas."""
     hidden_bases: set[str] = set()
+    detail_by_column: dict[str, dict] = {}
     order, meta_out, clean_out, hidden = [], {}, {}, 0
     position = 0
     for col in cols_order:
@@ -339,6 +392,8 @@ def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_d
         if meta.get("is_derived"):
             base = str(col).split(" (Valor")[0]
             if base in hidden_bases:
+                if base in detail_by_column:
+                    detail_by_column[base]["derived"].append(col)
                 continue
             raw = cleaned_cols[col]
         else:
@@ -346,47 +401,26 @@ def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_d
         s = pd.Series(raw, dtype=object)
         if meta.get("inferred_type") == "numeric":
             s = pd.to_numeric(s, errors="coerce")
-        reason = name_reason(col) or content_reason(s)
+        by_name, by_content = name_reason(col), content_reason(s)
+        reason = by_name or by_content
         if reason:
             hidden += 1
             hidden_bases.add(col)
             if hidden_details is not None:
-                hidden_details.append({
-                    "name": safe_hidden_header(col, position),
+                shown = safe_hidden_header(col, position)
+                detail_by_column[col] = {
+                    "name": shown,
                     "reason": HIDDEN_REASON_TEXT[reason],
-                })
+                    "column": col,
+                    "derived": [],
+                    # Habilitable solo si ni el título ni el contenido son de
+                    # identidad o contacto, y el título mismo no parece un dato.
+                    "can_enable": all(r is None or r in ENABLEABLE_REASONS for r in (by_name, by_content))
+                    and not shown.startswith(UNCLEAR_HEADER),
+                }
+                hidden_details.append(detail_by_column[col])
             continue
-        values = cleaned_cols[col]
-        meta = dict(meta)
-        if meta.get("inferred_type") == "categorical":
-            # Una categoría que parezca identificación se manda a "Otros". Una que
-            # parezca nombre de persona también, salvo que la columna sea de pocos
-            # valores que se repiten y esa categoría aparezca en varias filas: ahí
-            # es un lugar o un grupo (p. ej. un centro), no una persona.
-            counts = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
-            low_cardinality = len(counts) / max(int(counts.sum()), 1) < LOW_CARDINALITY_RATIO
-
-            def _is_personal_category(v) -> bool:
-                if looks_like_identifier(str(v)):
-                    return True
-                if not looks_like_person(str(v)):
-                    return False
-                return not (low_cardinality and counts.get(v, 0) >= MIN_REPEATED_ROWS)
-
-            values = [None if v is None else ("Otros" if _is_personal_category(v) else v) for v in values]
-            vc = pd.Series([v for v in values if v is not None], dtype=object).value_counts()
-            vals = sorted([str(v) for v in vc.index[:300] if v != "Otros"], key=str.casefold)
-            if "Otros" in vc.index:
-                vals.append("Otros")
-            meta["values"] = vals
-        elif meta.get("inferred_type") == "numeric":
-            num = pd.to_numeric(pd.Series(values, dtype=object), errors="coerce").dropna()
-            if len(num):
-                meta["min"], meta["max"] = float(num.min()), float(num.max())
-        elif meta.get("inferred_type") == "date":
-            dt = pd.to_datetime(pd.Series(values, dtype=object), errors="coerce").dropna()
-            if len(dt):
-                meta["min"], meta["max"] = dt.min().strftime("%Y-%m-%d"), dt.max().strftime("%Y-%m-%d")
+        meta, values = finish_visible_column(meta, cleaned_cols[col])
         order.append(col)
         meta_out[col] = meta
         clean_out[col] = values

@@ -74,6 +74,12 @@ function ColumnRow({ col, side, onToggle, onDragStart, onDragEnd, onMoveOne }) {
         <span className={`truncate ${col.checked ? 'font-medium' : ''}`}>{col.name}</span>
       </button>
       <span className="flex items-center gap-1.5 shrink-0">
+        {col.enabledByUser && (
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[#fff2e2] border border-[#f3d3a6] text-[#7a4300] whitespace-nowrap"
+            title="El sistema la ocultó por defecto y tú decidiste mostrarla">
+            Habilitada por ti
+          </span>
+        )}
         {col.is_derived && (
           <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#f5f9fd] border border-[#c9dceb] text-[#56748d]">Derivada</span>
         )}
@@ -173,7 +179,7 @@ function DropOverlay({ show, text }) {
   );
 }
 
-export function SelectColumnsView({ fileInfo, columnState, isLoadingPreview, previewError, onBack, onNext }) {
+export function SelectColumnsView({ fileInfo, columnState, hiddenColumns, isLoadingPreview, previewError, onBack, onNext }) {
   const {
     sheetMetaByName, availableColumns, selectedColumns, groupedAvailable, groupedSelected, searchQuery, setSearchQuery,
     openAvailableSheets, openSelectedSheets, toggleAvailableSheet, toggleSelectedSheet, toggleAvailableSheetCheckAll,
@@ -246,7 +252,7 @@ export function SelectColumnsView({ fileInfo, columnState, isLoadingPreview, pre
             <Layers className="w-3.5 h-3.5 text-[#1d5b90]" />
             {fileInfo.totalSheets} {fileInfo.totalSheets === 1 ? 'hoja' : 'hojas'} · {fileInfo.totalColumns} columnas
           </span>
-          <HiddenColumnsNotice count={fileInfo.hiddenColumns} detail={fileInfo.hiddenColumnsDetail} />
+          <HiddenColumnsNotice count={fileInfo.hiddenColumns} detail={fileInfo.hiddenColumnsDetail} state={hiddenColumns} />
         </div>
         <div className="mt-4 flex items-center gap-2.5 text-xs text-[#23415e] bg-[#f5f9fd] border border-[#dbe7f1] rounded-xl px-3.5 py-2.5">
           <Hand className="w-4 h-4 text-[#1d5b90] shrink-0" />
