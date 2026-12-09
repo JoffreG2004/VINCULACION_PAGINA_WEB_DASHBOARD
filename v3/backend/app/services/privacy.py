@@ -6,9 +6,9 @@ la identidad o al contacto de una persona (nombres, cédula, teléfono, correo,
 dirección...). Mientras está oculta, sus datos no se envían al navegador: solo
 se informa cuántas se ocultaron y el título de cada una con el motivo en
 lenguaje simple (ver `filter_sensitive_columns`). El usuario puede habilitar
-de forma explícita algunas columnas ocultas, nunca las que identifican o
-permiten contactar a una persona (ver `ENABLEABLE_REASONS` y
-`services/hidden_columns.py`).
+de forma explícita cualquier columna oculta; las que identifican o permiten
+contactar a una persona piden una confirmación reforzada (ver
+`NORMAL_LEVEL_REASONS` y `services/hidden_columns.py`).
 (Portado de la v2 del prototipo; criterios afinados en la v6.)
 """
 from __future__ import annotations
@@ -155,10 +155,14 @@ HIDDEN_REASON_TEXT = {
 }
 UNCLEAR_HEADER = "Columna sin título claro"
 
-# Motivos por los que una columna oculta SÍ puede habilitarla el usuario. Todo
-# lo demás (nombres, identificaciones, teléfono, correo, dirección, claves) no
-# se habilita aunque el navegador lo pida.
-ENABLEABLE_REASONS = {
+# Nivel de una columna oculta, según el motivo por el que se ocultó:
+#   "normal"   -> el usuario la habilita con una confirmación simple.
+#   "identity" -> identifica o permite contactar a una persona (nombres,
+#                 identificaciones, teléfono, correo, dirección, claves):
+#                 solo se habilita con confirmación reforzada.
+LEVEL_NORMAL = "normal"
+LEVEL_IDENTITY = "identity"
+NORMAL_LEVEL_REASONS = {
     "notas", "nacimiento", "imagen",
     "valores_numero_largo", "valores_codigo", "valores_numero_registro",
 }
@@ -379,7 +383,7 @@ def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_d
     {"name": título que puede mostrarse, "reason": motivo en lenguaje simple}
     y, solo para uso interno del servidor, "column" (título real), "derived"
     (columnas calculadas a partir de ella, que quedan fuera con ella) y
-    "can_enable" (si el usuario puede habilitarla).
+    "level" (qué confirmación necesita para habilitarse).
     Nunca se agregan valores de las celdas."""
     hidden_bases: set[str] = set()
     detail_by_column: dict[str, dict] = {}
@@ -413,10 +417,12 @@ def filter_sensitive_columns(cols_order, cols_meta, cleaned_cols, rows, hidden_d
                     "reason": HIDDEN_REASON_TEXT[reason],
                     "column": col,
                     "derived": [],
-                    # Habilitable solo si ni el título ni el contenido son de
+                    # Nivel normal solo si ni el título ni el contenido son de
                     # identidad o contacto, y el título mismo no parece un dato.
-                    "can_enable": all(r is None or r in ENABLEABLE_REASONS for r in (by_name, by_content))
-                    and not shown.startswith(UNCLEAR_HEADER),
+                    "level": LEVEL_NORMAL
+                    if all(r is None or r in NORMAL_LEVEL_REASONS for r in (by_name, by_content))
+                    and not shown.startswith(UNCLEAR_HEADER)
+                    else LEVEL_IDENTITY,
                 }
                 hidden_details.append(detail_by_column[col])
             continue

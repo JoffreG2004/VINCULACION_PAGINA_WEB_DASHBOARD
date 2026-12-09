@@ -66,12 +66,13 @@ export async function fetchChartData(payload) {
 }
 
 // v6 · Columnas ocultas por defecto: sin cambios devuelve su estado; con cambios
-// habilita o vuelve a ocultar ([{ column_id, visible }]).
-export async function fetchHiddenColumns(fileId, changes = []) {
+// habilita o vuelve a ocultar ([{ column_id, visible }]). Mostrar columnas que
+// identifican a personas exige confirmIdentity (confirmación reforzada del usuario).
+export async function fetchHiddenColumns(fileId, changes = [], confirmIdentity = false) {
   const response = await fetch(`${API_BASE_URL}/api/excel/hidden-columns`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file_id: fileId, changes }),
+    body: JSON.stringify({ file_id: fileId, changes, confirm_identity: confirmIdentity }),
   });
 
   if (!response.ok) {

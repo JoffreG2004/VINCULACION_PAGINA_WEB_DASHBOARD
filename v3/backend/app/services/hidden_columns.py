@@ -8,14 +8,16 @@ volver a ocultarla la saca. Nada se escribe en disco y todo se pierde cuando
 la sesión expira.
 
 Las columnas de identidad o contacto (nombres, cédula, teléfono, correo,
-dirección...) no se pueden habilitar: de ellas no se guarda ningún valor.
+dirección...) también se pueden habilitar, pero solo si el pedido trae la
+confirmación reforzada del usuario.
 """
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any, Callable
 
-from app.services.privacy import finish_visible_column
+from app.services.privacy import LEVEL_IDENTITY, finish_visible_column, norm
 from app.services.session_store import (
     HiddenColumnData,
     ParsedSheetData,
@@ -27,8 +29,9 @@ class HiddenColumnError(LookupError):
     """La columna pedida no existe en este archivo."""
 
 
-class HiddenColumnLocked(PermissionError):
-    """La columna identifica o permite contactar a una persona: no se habilita."""
+class HiddenColumnNeedsConfirmation(PermissionError):
+    """La columna identifica o permite contactar a una persona y el pedido no
+    trae la confirmación reforzada."""
 
 
 def build_hidden_columns(
@@ -37,14 +40,17 @@ def build_hidden_columns(
     cleaned_cols: dict[str, list[Any]],
     rows: list[dict[str, Any]],
     serialize: Callable[[Any], Any],
+    group_salt: str = "",
 ) -> dict[str, HiddenColumnData]:
-    """Guarda cada columna oculta. Las habilitables, con sus valores ya limpios y
-    tipados (los mismos que produce el perfilado para cualquier otra columna);
-    las de identidad o contacto, sin ningún valor."""
+    """Guarda cada columna oculta con sus valores ya limpios y tipados (los mismos
+    que produce el perfilado para cualquier otra columna).
+
+    `group` permite reconocer la misma columna en otras hojas del archivo sin
+    revelar su título: es una huella del título con una sal propia del archivo."""
     out: dict[str, HiddenColumnData] = {}
     for item in details:
-        can_enable = bool(item.get("can_enable"))
-        names = [item["column"], *item.get("derived", [])] if can_enable else []
+        names = [item["column"], *item.get("derived", [])]
+        group = hashlib.sha256(f"{group_salt}|{norm(item['column'])}".encode()).hexdigest()[:16]
         row_values: dict[str, list[Any]] = {}
         for col in names:
             # Igual que en la carga: el valor original salvo en categorías y derivadas
@@ -59,7 +65,8 @@ def build_hidden_columns(
             meta={c: cols_meta[c] for c in names},
             cleaned={c: cleaned_cols[c] for c in names},
             row_values=row_values,
-            can_enable=can_enable,
+            level=item.get("level", LEVEL_IDENTITY),
+            group=group,
         )
     return out
 
@@ -119,12 +126,16 @@ def apply_changes(
     session: ParsedWorkbookSession,
     changes: list[tuple[str, bool]],
     serialize: Callable[[Any], Any],
+    identity_confirmed: bool = False,
 ) -> None:
-    """Habilita u oculta columnas. Si algún identificador no existe o alguna
-    columna no es habilitable, no se cambia nada."""
+    """Habilita u oculta columnas (una o muchas). Si algún identificador no existe,
+    o se pide mostrar una columna de identidad sin la confirmación reforzada,
+    no se cambia nada."""
     targets = [(*_find(session, column_id), visible) for column_id, visible in changes]
-    if any(visible and not column.can_enable for _, column, visible in targets):
-        raise HiddenColumnLocked()
+    if not identity_confirmed and any(
+        visible and not column.enabled and column.level == LEVEL_IDENTITY for _, column, visible in targets
+    ):
+        raise HiddenColumnNeedsConfirmation()
     for sheet, column, visible in targets:
         if visible == column.enabled:
             continue
@@ -153,7 +164,8 @@ def describe(session: ParsedWorkbookSession) -> list[dict[str, Any]]:
                     "id": column.column_id,
                     "name": column.name,
                     "reason": column.reason,
-                    "can_enable": column.can_enable,
+                    "level": column.level,
+                    "group": column.group,
                     "enabled": column.enabled,
                     "columns": [sheet.columns_meta[c] for c in column.columns] if column.enabled else [],
                 }

@@ -20,7 +20,7 @@ import {
   X,
   CheckCircle2,
 } from 'lucide-react';
-import { HiddenColumnsNotice } from './HiddenColumnsNotice';
+import { EnabledBadge, HiddenColumnsNotice } from './HiddenColumnsNotice';
 
 /**
  * Paso 2 · Selección de columnas (v3: diseño renovado + arrastrar y soltar).
@@ -74,12 +74,7 @@ function ColumnRow({ col, side, onToggle, onDragStart, onDragEnd, onMoveOne }) {
         <span className={`truncate ${col.checked ? 'font-medium' : ''}`}>{col.name}</span>
       </button>
       <span className="flex items-center gap-1.5 shrink-0">
-        {col.enabledByUser && (
-          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[#fff2e2] border border-[#f3d3a6] text-[#7a4300] whitespace-nowrap"
-            title="El sistema la ocultó por defecto y tú decidiste mostrarla">
-            Habilitada por ti
-          </span>
-        )}
+        {col.enabledByUser && <EnabledBadge personalData={col.personalData} />}
         {col.is_derived && (
           <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#f5f9fd] border border-[#c9dceb] text-[#56748d]">Derivada</span>
         )}

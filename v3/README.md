@@ -22,7 +22,7 @@ con las mejoras pedidas encima. Su versión original queda intacta en `analisis-
 ## Protección de datos personales (agregado mínimo)
 
 - Las columnas con nombres, cédulas, teléfonos, correos, médicos responsables, códigos, etc. **no se cargan**
-  (ni en la previsualización ni en los gráficos). El paso 2 indica cuántas se ocultaron y permite ver el título de cada una con el motivo (nunca sus valores). Ocultar es la opción por defecto: desde esa lista el usuario puede habilitar de forma explícita las que no identifican a una persona (por ejemplo un número de registro, una fecha de nacimiento u observaciones) y volver a ocultarlas; lo habilitado vale solo para ese archivo mientras dura la sesión. Nombres, cédulas, teléfonos, correos y direcciones quedan siempre ocultos.
+  (ni en la previsualización ni en los gráficos). El paso 2 indica cuántas se ocultaron y permite ver el título de cada una con el motivo (nunca sus valores). Ocultar es la opción por defecto: desde esa lista el usuario puede habilitar de forma explícita cualquiera de ellas, una por una o en bloque (por hoja o todo el archivo), y volver a ocultarlas; lo habilitado vale solo para ese archivo mientras dura la sesión. Las que identifican o permiten contactar a una persona (nombres, cédulas, teléfonos, correos, direcciones) piden una confirmación reforzada con una casilla, y mientras alguna esté visible el encabezado cambia «Entorno seguro» por «Datos personales visibles».
 - En los gráficos, los grupos con **menos de 3 personas se ocultan** (aparecen como «<3»).
 - Se quitó `"*"` de CORS, se limitó el archivo a 10 MB y los errores ya no muestran detalles internos.
 

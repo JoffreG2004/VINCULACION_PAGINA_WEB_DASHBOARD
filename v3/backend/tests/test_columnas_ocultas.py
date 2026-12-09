@@ -119,10 +119,11 @@ def _subir(contenido: bytes, nombre: str = "archivo.xlsx") -> dict:
     return r.json()
 
 
-def _ocultas(file_id: str, cambios: list[tuple[str, bool]] | None = None):
+def _ocultas(file_id: str, cambios: list[tuple[str, bool]] | None = None, confirmar: bool = False):
     return client.post("/api/excel/hidden-columns", json={
         "file_id": file_id,
         "changes": [{"column_id": cid, "visible": visible} for cid, visible in (cambios or [])],
+        "confirm_identity": confirmar,
     })
 
 
@@ -188,16 +189,16 @@ def test_el_identificador_es_opaco_y_distinto_en_cada_carga():
     assert not set(ids_a) & set(ids_b)
 
 
-def test_solo_se_pueden_habilitar_las_columnas_que_no_son_de_identidad_ni_contacto():
+def test_cada_columna_oculta_tiene_un_nivel_segun_su_motivo():
     estado = _ocultas(_subir(_excel_mixto())["file_id"]).json()
     norte = next(s for s in estado["sheets"] if s["sheet_name"] == "Sede Norte")
-    assert {c["name"]: c["can_enable"] for c in norte["columns"]} == {
-        "N°": True, "Observaciones": True, "Fecha de nacimiento": True,
-        "NOMBRES": False, "CÉDULA": False,
+    assert {c["name"]: c["level"] for c in norte["columns"]} == {
+        "N°": "normal", "Observaciones": "normal", "Fecha de nacimiento": "normal",
+        "NOMBRES": "identity", "CÉDULA": "identity",
     }
-    # En el inventario sintético lo oculto es un código y un encargado: nada habilitable
+    # En el inventario sintético lo oculto es un código y un encargado: todo de identidad
     inventario = _ocultas(_subir(build_synthetic_workbook())["file_id"]).json()
-    assert not any(c["can_enable"] for s in inventario["sheets"] for c in s["columns"])
+    assert {c["level"] for s in inventario["sheets"] for c in s["columns"]} == {"identity"}
 
 
 def _excel_de_identidad_y_contacto() -> bytes:
@@ -221,37 +222,189 @@ def _excel_de_identidad_y_contacto() -> bytes:
 
 IDENTIDAD_Y_CONTACTO = ["Nombres", "Apellidos", "Cédula", "Teléfono", "Correo", "Dirección",
                         "Dato A", "Dato B", "Dato C", "Dato D", "Observaciones"]
+# Trozos de los valores sintéticos de esas columnas: ninguno debe salir del servidor
+VALORES_DE_IDENTIDAD = (
+    [_cedula(i) for i in range(24)] + [_cedula(100 + i) for i in range(24)]
+    + [f"{80000000 + i * 1237:08d}" for i in range(24)] + [f"{90000000 + i * 733:08d}" for i in range(24)]
+    + ["@ejemplo.org", "Calle ", "Avenida "] + APELLIDOS
+)
 
 
-def test_el_servidor_rechaza_habilitar_identidad_y_contacto_aunque_el_navegador_lo_pida():
+def _todo_lo_que_responde(fid: str, carga_texto: str = "") -> str:
+    """Texto de las respuestas de todos los endpoints, pidiendo también las columnas ocultas."""
+    todas = IDENTIDAD_Y_CONTACTO + ["Estado", "Cantidad"]
+    textos = [carga_texto, _ocultas(fid).text]
+    textos.append(client.post("/api/excel/preview", json={
+        "file_id": fid, "limit": 500, "selections": [{"sheet_name": "Registro", "columns": todas}]}).text)
+    for titulo in todas:
+        textos.append(client.post("/api/excel/query", json={"file_id": fid, "sheet_name": "Registro", "x": titulo}).text)
+        textos.append(client.post("/api/excel/query", json={
+            "file_id": fid, "sheet_name": "Registro", "x": "Estado", "series": titulo,
+            "filters": [{"col": titulo, "op": "in", "values": [_cedula(0), "Ana"]}]}).text)
+        for tipo in ("pie", "bar", "line"):
+            textos.append(client.post("/api/excel/chart", json={
+                "file_id": fid, "chart_type": tipo, "sheet_name": "Registro", "column": titulo}).text)
+            textos.append(client.post("/api/excel/chart", json={
+                "file_id": fid, "chart_type": tipo, "sheet_name": "Registro", "column": "Estado",
+                "secondary_column": titulo}).text)
+    return "\n".join(textos)
+
+
+def test_por_defecto_ningun_valor_de_identidad_viaja_al_navegador_en_ningun_endpoint():
+    r = client.post("/api/excel/inspect", files={"file": ("registro.xlsx", _excel_de_identidad_y_contacto())})
+    carga = r.json()
+    assert [c["name"] for c in carga["sheets"][0]["columns"]] == ["Estado", "Cantidad"]
+    assert carga["hidden_columns"] == len(IDENTIDAD_Y_CONTACTO)
+
+    texto = _todo_lo_que_responde(carga["file_id"], r.text)
+    assert "Activo" in texto                       # la comprobación sí lee datos de verdad
+    encontrados = [v for v in VALORES_DE_IDENTIDAD if v in texto]
+    assert encontrados == []
+
+    # El servidor las conserva solo en el compartimento aparte de la sesión
+    hoja = session_store.get(carga["file_id"]).sheets["Registro"]
+    assert set(hoja.columns_meta) == set(hoja.cleaned_columns) == {"Estado", "Cantidad"}
+    assert all(set(fila) == {"Estado", "Cantidad"} for fila in hoja.raw_rows)
+    assert len(hoja.hidden) == len(IDENTIDAD_Y_CONTACTO)
+    assert all(h.level == "identity" and not h.enabled for h in hoja.hidden.values())
+
+
+def test_identidad_y_contacto_solo_se_habilitan_con_confirmacion_reforzada():
+    """Sin la confirmación el servidor rechaza aunque el navegador lo pida; con ella, habilita."""
     carga = _subir(_excel_de_identidad_y_contacto())
     fid = carga["file_id"]
-    assert [c["name"] for c in carga["sheets"][0]["columns"]] == ["Estado", "Cantidad"]
     antes = _vista(fid, carga)
     estado0 = _ocultas(fid).json()
     columnas = {c["name"]: c for c in estado0["sheets"][0]["columns"]}
     assert sorted(columnas) == sorted(IDENTIDAD_Y_CONTACTO)
-    assert not any(c["can_enable"] for c in columnas.values())
+    assert {c["level"] for c in columnas.values()} == {"identity"}
 
+    # Sin confirmación reforzada: rechazo, una por una y todas juntas
     for titulo in IDENTIDAD_Y_CONTACTO:
         r = _ocultas(fid, [(columnas[titulo]["id"], True)])
         assert r.status_code == 403, titulo
-        assert "no se puede mostrar" in r.json()["detail"]
+        assert "confirmarlo de forma expresa" in r.json()["detail"]
         assert _previa(fid, "Registro", [titulo, "Estado"])[0]["columns"] == ["Estado"]
         assert client.post("/api/excel/query", json={"file_id": fid, "sheet_name": "Registro", "x": titulo}).status_code == 400
-
-    # Nada cambió, y el servidor ni siquiera conserva los valores de esas columnas
+    assert _ocultas(fid, [(c["id"], True) for c in columnas.values()]).status_code == 403
     assert _ocultas(fid).json() == estado0
     assert _vista(fid, carga) == antes
+    texto = _todo_lo_que_responde(fid)
+    assert not [v for v in VALORES_DE_IDENTIDAD if v in texto]
+
+    # Con confirmación reforzada: se habilita solo la pedida
+    r = _ocultas(fid, [(columnas["Cédula"]["id"], True)], confirmar=True)
+    assert r.status_code == 200
+    estado = r.json()
+    assert (estado["enabled_count"], estado["identity_enabled_count"]) == (1, 1)
+    previa = _previa(fid, "Registro", IDENTIDAD_Y_CONTACTO + ["Estado"])[0]
+    assert previa["columns"] == ["Cédula", "Estado"]
+    assert {str(f["Cédula"]) for f in previa["rows"]} == {_cedula(i) for i in range(24)}
+    assert _vista(fid, carga) == antes                       # lo que ya se veía no cambia
+    # Repetir el pedido de algo ya visible no exige volver a confirmar; ocultar tampoco
+    assert _ocultas(fid, [(columnas["Cédula"]["id"], True)]).status_code == 200
+    assert _ocultas(fid, [(columnas["Cédula"]["id"], False)]).json() == estado0
+
+
+def test_al_volver_a_ocultar_la_columna_deja_de_viajar():
+    carga = _subir(_excel_de_identidad_y_contacto())
+    fid = carga["file_id"]
+    estado0 = _ocultas(fid).json()
+    ids = [c["id"] for c in estado0["sheets"][0]["columns"]]
+
+    assert _ocultas(fid, [(i, True) for i in ids], confirmar=True).json()["identity_enabled_count"] == len(ids)
+    visible = _todo_lo_que_responde(fid)
+    assert _cedula(0) in visible and "Calle " in visible            # habilitadas, sí viajan
+
+    assert _ocultas(fid, [(i, False) for i in ids]).json() == estado0
+    texto = _todo_lo_que_responde(fid)
+    assert not [v for v in VALORES_DE_IDENTIDAD if v in texto]
     hoja = session_store.get(fid).sheets["Registro"]
-    assert len(hoja.hidden) == len(IDENTIDAD_Y_CONTACTO)
-    assert all(not h.can_enable and not h.columns and not h.meta and not h.cleaned and not h.row_values
-               for h in hoja.hidden.values())
-    assert set(hoja.columns_meta) == set(hoja.cleaned_columns) == {"Estado", "Cantidad"}
+    assert set(hoja.columns_meta) == {"Estado", "Cantidad"}
     assert all(set(fila) == {"Estado", "Cantidad"} for fila in hoja.raw_rows)
 
 
-def test_un_pedido_mixto_con_una_columna_no_habilitable_no_cambia_nada():
+def test_habilitar_y_ocultar_en_bloque_por_hoja_y_general():
+    carga = _subir(_excel_mixto())
+    fid = carga["file_id"]
+    antes = _vista(fid, carga)
+    estado0 = _ocultas(fid).json()
+    por_hoja = {s["sheet_name"]: s["columns"] for s in estado0["sheets"]}
+    norte = [c["id"] for c in por_hoja["Sede Norte"]]
+    todas = [c["id"] for cols in por_hoja.values() for c in cols]
+    normales = [c["id"] for cols in por_hoja.values() for c in cols if c["level"] == "normal"]
+    assert (len(norte), len(todas), len(normales)) == (5, 10, 6)
+
+    # Un bloque con columnas de identidad y sin confirmación reforzada no cambia nada
+    assert _ocultas(fid, [(i, True) for i in norte]).status_code == 403
+    assert _ocultas(fid, [(i, True) for i in todas]).status_code == 403
+    assert _ocultas(fid).json() == estado0
+
+    # Por hoja
+    estado = _ocultas(fid, [(i, True) for i in norte], confirmar=True).json()
+    assert (estado["enabled_count"], estado["identity_enabled_count"]) == (5, 2)
+    assert {s["sheet_name"]: sum(c["enabled"] for c in s["columns"]) for s in estado["sheets"]} == {"Sede Norte": 5, "Sede Sur": 0}
+    assert _previa(fid, "Sede Norte", ["N°", "NOMBRES", "CÉDULA", "Observaciones", "Fecha de nacimiento"])[0]["columns"] == \
+           ["N°", "NOMBRES", "CÉDULA", "Observaciones", "Fecha de nacimiento"]
+    assert _previa(fid, "Sede Sur", ["N°", "NOMBRES", "Estado"])[0]["columns"] == ["Estado"]
+    assert _ocultas(fid, [(i, False) for i in norte]).json() == estado0
+
+    # General: solo las de nivel normal no necesitan la confirmación reforzada
+    estado = _ocultas(fid, [(i, True) for i in normales]).json()
+    assert (estado["enabled_count"], estado["identity_enabled_count"]) == (6, 0)
+    # General: todas
+    estado = _ocultas(fid, [(i, True) for i in todas], confirmar=True).json()
+    assert (estado["enabled_count"], estado["identity_enabled_count"]) == (10, 4)
+    assert all(c["enabled"] and c["columns"] for s in estado["sheets"] for c in s["columns"])
+    assert _vista(fid, carga) == antes
+
+    # Ocultar todo en bloque deja el archivo como al cargarlo
+    assert _ocultas(fid, [(i, False) for i in todas]).json() == estado0
+    assert _vista(fid, carga) == antes
+
+
+def test_la_misma_columna_en_varias_hojas_comparte_una_clave_opaca():
+    estado = _ocultas(_subir(_excel_mixto())["file_id"]).json()
+    norte, sur = ({c["name"]: c["group"] for c in s["columns"]} for s in estado["sheets"])
+    assert norte == sur                                       # mismo título, misma clave
+    assert len(set(norte.values())) == 5                      # títulos distintos, claves distintas
+    assert all(re.fullmatch(r"[0-9a-f]{16}", g) for g in norte.values())
+    otra = _ocultas(_subir(_excel_mixto())["file_id"]).json()
+    assert not set(norte.values()) & {c["group"] for s in otra["sheets"] for c in s["columns"]}
+
+    # Con esa clave se habilita «CÉDULA» en todas las hojas de una vez
+    fid = _subir(_excel_mixto())["file_id"]
+    cols = [c for s in _ocultas(fid).json()["sheets"] for c in s["columns"]]
+    clave = next(c["group"] for c in cols if c["name"] == "CÉDULA")
+    r = _ocultas(fid, [(c["id"], True) for c in cols if c["group"] == clave], confirmar=True).json()
+    assert [(s["sheet_name"], [c["name"] for c in s["columns"] if c["enabled"]]) for s in r["sheets"]] == \
+           [("Sede Norte", ["CÉDULA"]), ("Sede Sur", ["CÉDULA"])]
+
+
+def test_identidad_habilitada_conserva_la_supresion_y_el_agrupado_en_otros():
+    """Encargados: dos se repiten mucho, uno aparece 2 veces y el resto son únicos."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Turnos"
+    ws.append(["Estado", "Encargado"])
+    encargados = ["Bodega Uno"] * 10 + ["Bodega Dos"] * 8 + ["Bodega Tres"] * 2 + ["Ana Torres", "Luis Mora"] * 2
+    for i, quien in enumerate(encargados):
+        ws.append([["Activo", "Inactivo"][i % 2], quien])
+    buf = io.BytesIO()
+    wb.save(buf)
+    fid = _subir(buf.getvalue())["file_id"]
+    estado = _ocultas(fid).json()
+    assert estado["sheets"][0]["columns"][0]["level"] == "identity"
+    _ocultas(fid, [(_id_de(estado, "Turnos", "Encargado"), True)], confirmar=True)
+
+    q = client.post("/api/excel/query", json={"file_id": fid, "sheet_name": "Turnos", "x": "Encargado", "order": "desc"}).json()
+    resultado = dict(zip([e.casefold() for e in q["labels"]], q["series"][0]["values"]))
+    assert resultado == {"bodega uno": 10.0, "bodega dos": 8.0, "otros": 4.0, "bodega tres": None}
+    assert q["suppressed"] == 1                               # el grupo de 2 filas no muestra su valor
+    assert "Torres" not in str(q) and "Mora" not in str(q)    # los nombres de persona van a «Otros»
+
+
+def test_un_pedido_mixto_sin_confirmacion_no_cambia_nada():
     carga = _subir(_excel_mixto())
     fid = carga["file_id"]
     estado0 = _ocultas(fid).json()

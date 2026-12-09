@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fetchHiddenColumns } from '../services/excelApi';
-import { removedNotice } from './hiddenColumns';
+import { countIdentityEnabled, removedNotice } from './hiddenColumns';
+
+const EMPTY = { fileId: null, sheets: null, error: '', notice: '' };
 
 /**
- * v6 · Columnas ocultas por defecto del archivo cargado y su interruptor.
+ * v6 · Columnas ocultas por defecto del archivo cargado y sus interruptores.
  * El estado vive en el servidor (sesión en memoria del archivo); aquí solo se
  * refleja. No se guarda nada en el navegador.
  *
@@ -11,47 +13,54 @@ import { removedNotice } from './hiddenColumns';
  * columnas que salieron de la selección.
  */
 export function useHiddenColumns({ fileId, onChange }) {
-  const [sheets, setSheets] = useState(null);
-  const [busyId, setBusyId] = useState(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const fileRef = useRef(fileId);
+  const [state, setState] = useState(EMPTY);
+  const [busy, setBusy] = useState(false);
+  // Lo guardado solo vale para el archivo actual
+  const current = state.fileId === fileId ? state : EMPTY;
 
   useEffect(() => {
-    fileRef.current = fileId;
-    setSheets(null);
-    setBusyId(null);
-    setError('');
-    setNotice('');
-    if (!fileId) return;
+    if (!fileId) return undefined;
+    let alive = true;
     fetchHiddenColumns(fileId)
       .then((r) => {
-        if (fileRef.current === fileId) setSheets(r.sheets);
+        if (alive) setState({ fileId, sheets: r.sheets, error: '', notice: '' });
       })
       .catch(() => {
         // Sin este detalle el aviso muestra la lista simple de la carga
       });
+    return () => {
+      alive = false;
+    };
   }, [fileId]);
 
-  const setVisible = useCallback(
-    async (columnId, visible) => {
-      if (!fileId) return;
-      setBusyId(columnId);
-      setError('');
-      setNotice('');
+  /** changes: [{ column_id, visible }] · confirmIdentity: el usuario aceptó la confirmación reforzada */
+  const applyChanges = useCallback(
+    async (changes, confirmIdentity = false) => {
+      if (!fileId || !changes.length) return;
+      setBusy(true);
       try {
-        const r = await fetchHiddenColumns(fileId, [{ column_id: columnId, visible }]);
-        if (fileRef.current !== fileId) return;
-        setSheets(r.sheets);
-        setNotice(removedNotice(onChange?.(r.sheets) || []));
+        const r = await fetchHiddenColumns(fileId, changes, confirmIdentity);
+        const notice = removedNotice(onChange?.(r.sheets) || []);
+        setState({ fileId, sheets: r.sheets, error: '', notice });
       } catch (e) {
-        if (fileRef.current === fileId) setError(e?.message || 'No se pudo cambiar la columna. Inténtalo de nuevo.');
+        setState((prev) =>
+          prev.fileId === fileId
+            ? { ...prev, notice: '', error: e?.message || 'No se pudo aplicar el cambio. Inténtalo de nuevo.' }
+            : prev
+        );
       } finally {
-        if (fileRef.current === fileId) setBusyId(null);
+        setBusy(false);
       }
     },
     [fileId, onChange]
   );
 
-  return { sheets, busyId, error, notice, setVisible };
+  return {
+    sheets: current.sheets,
+    error: current.error,
+    notice: current.notice,
+    busy,
+    identityVisible: countIdentityEnabled(current.sheets || []),
+    applyChanges,
+  };
 }

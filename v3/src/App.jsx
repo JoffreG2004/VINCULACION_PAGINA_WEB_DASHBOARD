@@ -25,7 +25,7 @@ export function App() {
   };
 
   return (
-    <MainLayout currentStep={wizard.currentStep}>
+    <MainLayout currentStep={wizard.currentStep} personalDataVisible={hiddenColumns.identityVisible > 0}>
       {wizard.currentStep === 1 && (
         <UploadView
           onFileUpload={onFileUpload}

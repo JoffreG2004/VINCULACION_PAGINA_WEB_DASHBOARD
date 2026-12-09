@@ -26,7 +26,7 @@ from app.services.data_cleaner import DataCleaner
 from app.services.excel_parser import ExcelStructureDetector
 from app.services.hidden_columns import (
     HiddenColumnError,
-    HiddenColumnLocked,
+    HiddenColumnNeedsConfirmation,
     apply_changes,
     build_hidden_columns,
     describe,
@@ -123,7 +123,9 @@ async def upload_excel(file: UploadFile = File(...)) -> UploadResponse:
         )
         # v6: las columnas ocultas se conservan aparte en la sesión en memoria,
         # por si el usuario decide habilitar alguna. Ningún otro endpoint las lee.
-        hidden_columns = build_hidden_columns(sheet_hidden, full_meta, full_cleaned, table.rows, _serialize_cell)
+        hidden_columns = build_hidden_columns(
+            sheet_hidden, full_meta, full_cleaned, table.rows, _serialize_cell, group_salt=file_id
+        )
         hidden_total += hidden
         if sheet_hidden:
             # v6: se informa el título y el motivo de cada columna oculta (nunca sus valores)
@@ -312,7 +314,8 @@ async def hidden_columns(req: HiddenColumnsRequest) -> HiddenColumnsResponse:
     """v6 · Columnas que el sistema ocultó por defecto. Sin cambios devuelve su
     estado; con cambios habilita o vuelve a ocultar las indicadas. Lo habilitado
     vale para este archivo, vive en la sesión en memoria y se pierde al expirar.
-    Las columnas de identidad o contacto no se habilitan."""
+    Las columnas de identidad o contacto solo se habilitan si el pedido trae la
+    confirmación reforzada del usuario (`confirm_identity`)."""
     session = session_store.get(req.file_id)
     if session is None:
         raise HTTPException(
@@ -320,19 +323,27 @@ async def hidden_columns(req: HiddenColumnsRequest) -> HiddenColumnsResponse:
             detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
         )
     try:
-        apply_changes(session, [(c.column_id, c.visible) for c in req.changes], _serialize_cell)
+        apply_changes(
+            session,
+            [(c.column_id, c.visible) for c in req.changes],
+            _serialize_cell,
+            identity_confirmed=req.confirm_identity,
+        )
     except HiddenColumnError as exc:
         raise HTTPException(
             status_code=404,
             detail="Esa columna no existe en este archivo. Vuelve a cargar el Excel e inténtalo de nuevo.",
         ) from exc
-    except HiddenColumnLocked as exc:
+    except HiddenColumnNeedsConfirmation as exc:
         raise HTTPException(
             status_code=403,
-            detail="Esta columna identifica o permite contactar a una persona y no se puede mostrar.",
+            detail="Para mostrar columnas que identifican a personas debes confirmarlo de forma expresa.",
         ) from exc
     sheets = describe(session)
     return HiddenColumnsResponse(
         sheets=sheets,
         enabled_count=sum(1 for s in sheets for c in s["columns"] if c["enabled"]),
+        identity_enabled_count=sum(
+            1 for s in sheets for c in s["columns"] if c["enabled"] and c["level"] == "identity"
+        ),
     )

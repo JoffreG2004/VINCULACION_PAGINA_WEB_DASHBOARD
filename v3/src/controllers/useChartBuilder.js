@@ -165,16 +165,19 @@ export function useChartBuilder({ fileId, groupedSelected }) {
 
   // v6 · si el gráfico usa una columna que ya no está entre las elegidas (por
   // ejemplo, se volvió a ocultar), se vuelve al gráfico inicial y se avisa.
-  useEffect(() => {
-    if (!config) return;
-    const sheetGroup = groups.find((g) => g.sheet === config.sheet_name);
+  // Se ajusta al cambiar las columnas elegidas, durante el render.
+  const [checkedGroups, setCheckedGroups] = useState(groups);
+  if (groups !== checkedGroups) {
+    setCheckedGroups(groups);
+    const sheetGroup = config && groups.find((g) => g.sheet === config.sheet_name);
     const missing = missingColumns(config, sheetGroup ? sheetGroup.columns.map((c) => c.name) : []);
-    if (missing.length === 0) return;
-    setConfig(defaultConfig(groups));
-    setNotice(
-      `Este gráfico usaba ${missing.map((n) => `«${n}»`).join(', ')}, que ya no está entre las columnas elegidas. Se muestra un gráfico nuevo.`
-    );
-  }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (missing.length > 0) {
+      setConfig(defaultConfig(groups));
+      setNotice(
+        `Este gráfico usaba ${missing.map((n) => `«${n}»`).join(', ')}, que ya no está entre las columnas elegidas. Se muestra un gráfico nuevo.`
+      );
+    }
+  }
 
   // Cambiar cualquier opción: si el título venía de una idea, se vuelve a generar solo
   const update = useCallback((patch) => {

@@ -16,7 +16,8 @@ class HiddenColumnData:
     meta: dict[str, dict[str, Any]]
     cleaned: dict[str, list[Any]]  # valores ya limpios y tipados
     row_values: dict[str, list[Any]]  # valores por fila para la vista previa
-    can_enable: bool = False       # False: identidad o contacto; no se guarda ningún valor
+    level: str = "identity"        # "normal" o "identity" (pide confirmación reforzada)
+    group: str = ""                # clave opaca: la misma columna en otras hojas la comparte
     enabled: bool = False
 
 

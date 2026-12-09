@@ -67,14 +67,17 @@ class HiddenColumnChange(BaseModel):
 
 class HiddenColumnsRequest(BaseModel):
     file_id: str = Field(max_length=64)
-    changes: list[HiddenColumnChange] = Field(default_factory=list, max_length=200)
+    changes: list[HiddenColumnChange] = Field(default_factory=list, max_length=2000)
+    # El usuario aceptó la confirmación reforzada (necesaria para identidad y contacto)
+    confirm_identity: bool = False
 
 
 class HiddenColumnState(BaseModel):
     id: str       # identificador opaco (no es el título)
     name: str     # título que puede mostrarse
     reason: str
-    can_enable: bool = False  # False: identidad o contacto; el servidor rechaza habilitarla
+    level: Literal["normal", "identity"] = "identity"  # identity: pide confirmación reforzada
+    group: str = ""  # clave opaca compartida por la misma columna en otras hojas
     enabled: bool = False
     # Solo cuando está habilitada: sus columnas, listas para el Paso 2
     columns: list[ColumnMeta] = Field(default_factory=list)
@@ -92,6 +95,7 @@ class HiddenSheetState(BaseModel):
 class HiddenColumnsResponse(BaseModel):
     sheets: list[HiddenSheetState] = Field(default_factory=list)
     enabled_count: int = 0
+    identity_enabled_count: int = 0  # columnas de identidad o contacto visibles ahora
 
 
 class SheetSelection(BaseModel):

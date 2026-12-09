@@ -1,6 +1,10 @@
-import { Cross, Lock } from 'lucide-react';
+import { Cross, Eye, Lock } from 'lucide-react';
 
-export function Header() {
+/**
+ * personalDataVisible: hay al menos una columna que identifica a personas
+ * habilitada por el usuario. Mientras sea así no se anuncia «Entorno seguro».
+ */
+export function Header({ personalDataVisible = false }) {
   return (
     <header className="h-16 bg-[#f5f9fd] border-b border-[#cfe0ed] sticky top-0 z-30 px-6">
       <div className="h-full max-w-[1440px] mx-auto flex items-center justify-between">
@@ -13,10 +17,18 @@ export function Header() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-sm text-[#56748d]">
-          <Lock className="w-4 h-4 text-[#56748d]" strokeWidth={1.8} />
-          <span>Entorno seguro</span>
-        </div>
+        {personalDataVisible ? (
+          <div role="status" title="Habilitaste columnas que identifican a personas. Vuelve a ocultarlas en el Paso 2 o carga otro archivo."
+            className="flex items-center gap-2 text-sm font-semibold text-[#c62f45] bg-white border border-[#c62f45] rounded-full px-3 py-1">
+            <Eye className="w-4 h-4" strokeWidth={2} />
+            <span>Datos personales visibles</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-sm text-[#56748d]">
+            <Lock className="w-4 h-4 text-[#56748d]" strokeWidth={1.8} />
+            <span>Entorno seguro</span>
+          </div>
+        )}
       </div>
     </header>
   );
