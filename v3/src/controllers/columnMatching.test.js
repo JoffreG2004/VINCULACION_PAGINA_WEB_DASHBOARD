@@ -347,3 +347,23 @@ describe('asociar columnas a mano', () => {
     expect(manualProblem('Peso', mapa, hojas, otras)).toBe('');
   });
 });
+
+describe('una columna del archivo titulada «Hoja»', () => {
+  const hojas = [
+    { sheet_name: 'Norte', columns: [{ name: 'Hoja', kind: 'cat', norm: 'hoja' }, { name: 'Estado', kind: 'cat', norm: 'estado' }] },
+    { sheet_name: 'Sur', columns: [{ name: 'Hoja', kind: 'cat', norm: 'hoja' }, { name: 'Estado', kind: 'cat', norm: 'estado' }] },
+  ];
+
+  it('entra en la unión con otro nombre, porque «Hoja» es el campo que identifica cada hoja', () => {
+    const { variables } = matchColumns(hojas);
+    expect(variables.map((v) => v.name)).toEqual(['Hoja (columna del archivo)', 'Estado']);
+    expect(variables[0].columns).toEqual({ Norte: 'Hoja', Sur: 'Hoja' });
+    // ninguna variable que se envía al servidor se llama como el campo reservado
+    expect(toUnionVariables(variables).some((v) => v.name === SHEET_FIELD)).toBe(false);
+  });
+
+  it('también cuando solo una hoja la tiene', () => {
+    const { variables } = matchColumns([hojas[0], { sheet_name: 'Sur', columns: [{ name: 'Estado', kind: 'cat', norm: 'estado' }] }]);
+    expect(variables.find((v) => v.columns.Norte === 'Hoja').name).toBe('Hoja (columna del archivo)');
+  });
+});

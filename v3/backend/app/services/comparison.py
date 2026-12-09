@@ -105,6 +105,7 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
     x_units: dict[str, str] = {}
     y_units: dict[str, str] = {}
     totals: dict[str, int] = {}
+    sheet_rows: dict[str, int] = {}      # registros de las hojas de cada fuente, tengan o no dato en la variable
     non_numeric = 0
     x_first = y_first = ""
     x_order: list[str] | None = None     # orden de los grupos cuando se compara un indicador
@@ -151,6 +152,7 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
             x_parts.append((col["kind"], col["data"]))
             src_parts.append(pd.Series([label] * len(col["data"]), dtype=object))
             rows += int(col["data"].notna().sum())
+            sheet_rows[label] = sheet_rows.get(label, 0) + len(col["data"])
         totals[label] = rows
         if rows == 0:
             return _not_comparable(
@@ -220,7 +222,11 @@ def _compare(sources: list[dict[str, Any]], measure: str, x_name: str, y_name: s
         if measure == "pct":
             total = totals[label] or 1
             values = [None if v is None else round(v / total * 100, 1) for v in values]
-        series.append({"id": source.get("id"), "name": label, "values": values, "flags": flags, "total": totals[label]})
+        series.append({
+            "id": source.get("id"), "name": label, "values": values, "flags": flags, "total": totals[label],
+            # registros de sus hojas y cuántos no entran por no tener dato en la variable comparada
+            "rows": sheet_rows[label], "no_value": sheet_rows[label] - totals[label],
+        })
 
     unit = "%" if measure == "pct" else (next(iter(y_units)) if needs_y and y_units else "")
     y_label = MEASURES[measure] if not needs_y else f"{AGGS[measure]} de {y_title}"

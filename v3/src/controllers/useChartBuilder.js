@@ -4,7 +4,7 @@ import { lowerName as lower1 } from '../views/builder/text';
 import { missingColumns } from './hiddenColumns';
 import { chartSubtitle, isUnion } from './columnMatching';
 import { neededIndicators } from './indicators';
-import { canAddFilter } from './filters';
+import { canAddFilter, orderedRange } from './filters';
 
 /**
  * v3 · Controlador del constructor de gráficos tipo Power BI.
@@ -95,7 +95,11 @@ export function describeFilters(filters, colsByName) {
         return `${c.name} ${f.op === 'not_in' ? 'no es' : 'es'} ${vs}`;
       }
       if (f.value === '' || f.value === undefined || f.value === null) return '';
-      if (f.op === 'between') return `${c.name} entre ${f.value} y ${f.value2 || '…'}`;
+      if (f.op === 'between') {
+        // mismo rango ordenado que muestra la etiqueta del filtro (y que usa el servidor)
+        const range = orderedRange(f, c);
+        return range ? `${c.name} entre ${range[0]} y ${range[1]}` : `${c.name} entre ${f.value} y ${f.value2 || '…'}`;
+      }
       if (c.inferred_type === 'date') return `${c.name} ${f.op === 'gte' ? 'desde' : 'hasta'} ${f.value}`;
       return `${c.name} ${OPS[f.op] || ''} ${f.value}`;
     })

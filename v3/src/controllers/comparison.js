@@ -270,6 +270,8 @@ export function summaryTable(result) {
       cells: result.series.map((s) => ({ flag: s.flags?.[i] || '', text: formatCell(s.values[i], s.flags?.[i] || '', result) })),
     })),
     totals: result.series.map((s) => fmtNum(s.total)),
+    // registros que no entran por no tener dato en la variable (null si ninguna fuente tiene)
+    noValue: result.series.some((s) => s.no_value > 0) ? result.series.map((s) => fmtNum(s.no_value || 0)) : null,
   };
 }
 
@@ -290,6 +292,12 @@ export function resultNotes(result) {
         : `${fmtNum(result.y_non_numeric)} valores no numéricos quedaron fuera del cálculo.`
     );
   }
+  result.series.filter((s) => s.no_value > 0).forEach((s) => {
+    notes.push(
+      `«${s.name}»: ${s.no_value === 1 ? '1 registro no tiene' : `${fmtNum(s.no_value)} registros no tienen`} dato en «${result.x_label}» `
+      + `y no ${s.no_value === 1 ? 'entra' : 'entran'} en la comparación. Por eso se analizan ${fmtNum(s.total)} de los ${fmtNum(s.rows)} registros de sus hojas.`
+    );
+  });
   if (result.hidden_x > 0) {
     notes.push(`Se muestran los grupos principales; ${fmtNum(result.hidden_x)} más no aparecen.`);
   }

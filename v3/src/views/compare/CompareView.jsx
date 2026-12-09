@@ -362,6 +362,14 @@ function Result({ c }) {
                 <td key={r.series[j].id ?? j} className="px-3 py-2 text-right tabular-nums text-xs font-semibold text-[#56748d]">{total}</td>
               ))}
             </tr>
+            {table.noValue && (
+              <tr>
+                <th scope="row" className="text-left px-3 py-2 text-xs font-semibold text-[#56748d]">Sin dato en esta variable (no entran)</th>
+                {table.noValue.map((count, j) => (
+                  <td key={r.series[j].id ?? j} className="px-3 py-2 text-right tabular-nums text-xs font-semibold text-[#56748d]">{count}</td>
+                ))}
+              </tr>
+            )}
           </tfoot>
         </table>
       </div>
@@ -379,8 +387,10 @@ function Result({ c }) {
   );
 }
 
-export function CompareView({ analyses, tabs = [], selections = {}, saved = null, canRemember = true, onChange }) {
-  const c = useComparison(analyses, { tabs, selections, saved, onChange });
+export function CompareView({ analyses: openAnalyses, tabs = [], selections = {}, saved = null, canRemember = true, onChange }) {
+  const c = useComparison(openAnalyses, { tabs, selections, saved, onChange });
+  // los que pueden ser fuente: un análisis no ocupa el lugar de una fuente guardada que tenía otro archivo
+  const analyses = c.analyses;
   const measureId = useId();
   const measureHintId = useId();
   const included = c.includedRows;
@@ -529,6 +539,14 @@ export function CompareView({ analyses, tabs = [], selections = {}, saved = null
       </Section>
 
       <Section title="Resultado">
+        {c.partialNotice && (
+          <div role="alert" className={`${WARN} mb-3`}>
+            <p className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="break-words min-w-0">{c.partialNotice}</span>
+            </p>
+          </div>
+        )}
         <Result c={c} />
       </Section>
     </div>

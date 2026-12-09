@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  STORAGE_KEY, comparisonColumns, protectedBySource, readSavedComparison, recordToSave, removeSource, sanitizeComparison,
+  STORAGE_KEY, bindSources, comparisonColumns, pendingPlan, protectedBySource, recognizedAnalyses, readSavedComparison, recordToSave, removeSource, sanitizeComparison,
   unavailableSources, usesProtectedColumn, writeSavedComparison,
 } from './savedComparison';
 import { eligibleAnalyses, sheetKey } from './comparison';
@@ -23,6 +23,7 @@ const datos = sheetKey('a2', 'Datos');
 // Una comparación armada: dos fuentes, una hoja de resumen desmarcada, variable y medida
 const armada = {
   sources: ['a1', 'a2'],
+  files: { a1: 'norte.xlsx', a2: 'sur.xlsx' },
   sheets: { [total]: false, [datos]: true },
   x: { name: 'Sexo', overrides: { [datos]: 'SEXO' } },
   y: { name: '', overrides: { [enero]: 'Edad', [datos]: 'Edad (años)' } },
@@ -42,7 +43,7 @@ describe('qué se guarda de la comparación', () => {
       accepted: [{ ...armada.accepted[0], kind: 'num', muestras: [33, 41] }],
     });
     expect(limpia).toEqual(armada);
-    expect(Object.keys(limpia).sort()).toEqual(['accepted', 'chart', 'measure', 'sheets', 'sources', 'x', 'y']);
+    expect(Object.keys(limpia).sort()).toEqual(['accepted', 'chart', 'files', 'measure', 'sheets', 'sources', 'x', 'y']);
     const texto = JSON.stringify(limpia);
     ['Femenino', 'pacientes.xlsx', 'result', 'rows', 'muestras'].forEach((palabra) => expect(texto).not.toContain(palabra));
   });
@@ -259,5 +260,149 @@ describe('quitar una fuente', () => {
   it('una sugerencia aceptada que se queda sin columnas desaparece', () => {
     const soloSuya = { ...armada, accepted: [{ name: 'Peso', columns: { [datos]: 'Peso' } }] };
     expect(removeSource(soloSuya, 'a2').accepted).toEqual([]);
+  });
+});
+
+describe('cada fuente se reconoce por su archivo, no por su posición', () => {
+  const a = (id, fileName) => ({ id, label: fileName, fileId: `f-${id}`, fileName, expired: false, sheets: [] });
+
+  it('se guarda el nombre del archivo de cada fuente, y solo de las fuentes', () => {
+    const limpia = sanitizeComparison({ ...armada, files: { a1: 'norte.xlsx', a2: 7, a9: 'ajeno.xlsx', zz: 'x.xlsx' } });
+    expect(limpia.files).toEqual({ a1: 'norte.xlsx' });
+  });
+
+  it('lo guardado antes de este cambio (sin archivos) se sigue abriendo igual', () => {
+    const almacen = memoria();
+    const { files: _sinArchivos, ...anterior } = armada;
+    almacen.setItem(STORAGE_KEY, JSON.stringify({ version: 1, open: true, config: anterior }));
+    const leida = readSavedComparison(almacen);
+    expect(leida.config).toEqual({ ...anterior, files: {} });
+    // sin archivo anotado, el análisis con ese identificador entra como siempre
+    const estado = bindSources({ files: leida.config.files, bound: [] }, ['a1', 'a2'], [a('a1', 'norte.xlsx'), a('a2', 'sur.xlsx')]);
+    expect(estado.bound).toEqual(['a1', 'a2']);
+    expect(estado.files).toEqual({ a1: 'norte.xlsx', a2: 'sur.xlsx' });
+  });
+
+  it('un análisis con otro archivo no ocupa el lugar de la fuente guardada que no volvió', () => {
+    const guardado = { files: { a1: 'norte.xlsx', a2: 'sur.xlsx' }, bound: [] };
+    const abiertos = [a('a1', 'norte.xlsx'), a('a2', 'otro-distinto.xlsx')];
+    const estado = bindSources(guardado, ['a1', 'a2'], abiertos);
+    expect(estado.bound).toEqual(['a1']);
+    expect(estado.files.a2).toBe('sur.xlsx'); // la fuente sigue siendo «sur.xlsx»
+    expect(recognizedAnalyses(abiertos, ['a1', 'a2'], estado).map((x) => x.id)).toEqual(['a1']);
+  });
+
+  it('cuando vuelve su archivo, la fuente queda reconocida', () => {
+    const guardado = { files: { a2: 'sur.xlsx' }, bound: [] };
+    expect(bindSources(guardado, ['a2'], []).bound).toEqual([]);
+    const estado = bindSources(guardado, ['a2'], [a('a2', 'sur.xlsx')]);
+    expect(estado.bound).toEqual(['a2']);
+    expect(recognizedAnalyses([a('a2', 'sur.xlsx')], ['a2'], estado)).toHaveLength(1);
+  });
+
+  it('una fuente ya reconocida sigue siéndolo si en su pestaña se carga otro archivo', () => {
+    const estado = bindSources({ files: { a1: 'norte.xlsx' }, bound: ['a1'] }, ['a1'], [a('a1', 'norte-corregido.xlsx')]);
+    expect(estado).toEqual({ files: { a1: 'norte-corregido.xlsx' }, bound: ['a1'] });
+  });
+
+  it('lo que deja de ser fuente se olvida, y sin cambios devuelve el mismo objeto', () => {
+    const estado = { files: { a1: 'norte.xlsx' }, bound: ['a1'] };
+    expect(bindSources(estado, ['a1'], [a('a1', 'norte.xlsx')])).toBe(estado);
+    expect(bindSources(estado, [], [a('a1', 'norte.xlsx')])).toEqual({ files: {}, bound: [] });
+  });
+
+  it('un análisis que no es fuente siempre se puede elegir', () => {
+    const estado = { files: { a2: 'sur.xlsx' }, bound: [] };
+    expect(recognizedAnalyses([a('a3', 'nuevo.xlsx')], ['a2'], estado).map((x) => x.id)).toEqual(['a3']);
+  });
+
+  it('la fuente que falta se nombra por su archivo; si la pestaña tiene otro archivo, lo explica', () => {
+    const pestanas = [{ id: 'a2', name: 'Análisis 2', renamed: false, fileId: 'f9', fileName: 'otro-distinto.xlsx', expired: false }];
+    const elegidas = { a2: { fileId: 'f9', fileName: 'otro-distinto.xlsx', groups: [{ sheet: 'Datos', columns: [{ name: 'Sexo' }] }], resuming: false } };
+    const motivos = unavailableSources(['a2', 'a7'], [], pestanas, elegidas, { a2: 'sur.xlsx', a7: 'oeste.xlsx' });
+    expect(motivos[0]).toMatchObject({ id: 'a2', kind: 'other-file', label: 'sur.xlsx' });
+    expect(motivos[0].reason).toContain('«sur.xlsx»');
+    expect(motivos[0].reason).toContain('otro archivo');
+    expect(motivos[1]).toMatchObject({ id: 'a7', kind: 'missing', label: 'oeste.xlsx' });
+  });
+});
+
+describe('comparar con una fuente pendiente', () => {
+  const falta = { id: 'a2', label: 'sur.xlsx', kind: 'missing', reason: '«sur.xlsx» ya no está abierto. Quítalo de la comparación.' };
+
+  it('sin fuentes pendientes no dice nada', () => {
+    expect(pendingPlan([], 2)).toEqual({ problem: '', notice: '' });
+  });
+
+  it('con dos o más fuentes disponibles se calcula y se avisa cuál falta, por su nombre', () => {
+    const plan = pendingPlan([falta], 2);
+    expect(plan.problem).toBe('');
+    expect(plan.notice).toContain('«sur.xlsx»');
+    expect(plan.notice).toContain('2 fuentes disponibles');
+  });
+
+  it('el aviso con dos fuentes válidas y una pendiente dice exactamente qué falta y con cuántas se calculó', () => {
+    expect(pendingPlan([falta], 2)).toEqual({
+      problem: '',
+      notice: 'Esta comparación se calculó sin «sur.xlsx», que estaba entre las fuentes y ahora no se puede usar. '
+        + 'Los valores corresponden solo a las 2 fuentes disponibles. '
+        + 'En «1 · Fuentes y hojas» está el motivo y cómo resolverlo.',
+    });
+  });
+
+  it('el límite es dos: con dos se avisa y se calcula, con una se detiene; nunca las dos cosas a la vez', () => {
+    [2, 3, 5].forEach((n) => {
+      const plan = pendingPlan([falta], n);
+      expect(plan.problem).toBe('');
+      expect(plan.notice).toContain(`solo a las ${n} fuentes disponibles`);
+      expect(plan.notice).not.toContain('al menos dos fuentes');
+    });
+    const corto = pendingPlan([falta], 1);
+    expect(corto.notice).toBe('');
+    expect(corto.problem).not.toBe('');
+  });
+
+  it('de lo guardado al aviso: tres fuentes guardadas, vuelven dos y la que falta se nombra por su archivo', () => {
+    const a = (id, fileName) => ({ id, label: fileName, fileId: `f-${id}`, fileName, expired: false, sheets: [] });
+    const fuentes = ['a1', 'a2', 'a3'];
+    const guardado = { files: { a1: 'norte.xlsx', a2: 'sur.xlsx', a3: 'este.xlsx' }, bound: [] };
+    const abiertos = [a('a1', 'norte.xlsx'), a('a3', 'este.xlsx'), a('a4', 'nuevo.xlsx')];
+    const pestanas = abiertos.map((x) => ({ id: x.id, name: x.fileName, renamed: false, fileId: x.fileId, fileName: x.fileName, expired: false }));
+
+    const estado = bindSources(guardado, fuentes, abiertos);
+    const reconocidos = recognizedAnalyses(abiertos, fuentes, estado);
+    const pendientes = unavailableSources(fuentes, reconocidos, pestanas, {}, estado.files);
+    const listas = reconocidos.filter((x) => fuentes.includes(x.id)).length;
+    const plan = pendingPlan(pendientes, listas);
+
+    expect(pendientes.map((p) => p.id)).toEqual(['a2']);
+    expect(listas).toBe(2); // el análisis nuevo (a4) no cuenta: no es fuente
+    expect(plan.problem).toBe('');
+    expect(plan.notice).toContain('se calculó sin «sur.xlsx»');
+    expect(plan.notice).toContain('solo a las 2 fuentes disponibles');
+    expect(plan.notice).not.toContain('norte.xlsx');
+    expect(plan.notice).not.toContain('este.xlsx');
+    expect(plan.notice).not.toContain('nuevo.xlsx');
+  });
+
+  it('con menos de dos no se calcula y se explica qué hacer', () => {
+    [0, 1].forEach((n) => {
+      const plan = pendingPlan([falta], n);
+      expect(plan.notice).toBe('');
+      expect(plan.problem).toContain('al menos dos fuentes');
+      expect(plan.problem).toContain('«sur.xlsx»');
+      expect(plan.problem).toContain('Quítalo de la comparación');
+    });
+  });
+
+  it('mientras una fuente se está recuperando se espera, aunque haya otras dos', () => {
+    const plan = pendingPlan([falta, { id: 'a3', label: 'este.xlsx', kind: 'loading', reason: 'Recuperando…' }], 2);
+    expect(plan.problem).toContain('espera');
+    expect(plan.notice).toBe('');
+  });
+
+  it('varias pendientes se nombran todas', () => {
+    const plan = pendingPlan([falta, { ...falta, id: 'a4', label: 'oeste.xlsx' }], 3);
+    expect(plan.notice).toContain('«sur.xlsx», «oeste.xlsx»');
   });
 });

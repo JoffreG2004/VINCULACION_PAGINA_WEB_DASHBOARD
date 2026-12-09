@@ -5,7 +5,10 @@ import {
   activeRepeated, compareRequest, configProblem, defaultSources, dropMissingSources, excludeSheet,
   friendlyText, matchingSheets, needsMeasuredColumn, resolveColumns, sheetRows, sourceProblems, sourcesRequest,
 } from './comparison';
-import { comparisonColumns, protectedBySource, removeSource, unavailableSources, usesProtectedColumn } from './savedComparison';
+import {
+  bindSources, comparisonColumns, pendingPlan, protectedBySource, recognizedAnalyses, removeSource, unavailableSources,
+  usesProtectedColumn,
+} from './savedComparison';
 
 /**
  * v6 · Estado de la pestaña «Comparación»: fuentes, hojas, qué columna de cada
@@ -24,8 +27,18 @@ import { comparisonColumns, protectedBySource, removeSource, unavailableSources,
 const NO_CHOICE = { name: '', overrides: {} };
 const WAIT_MS = 220;
 
-export function useComparison(analyses, { tabs = [], selections = {}, saved = null, onChange } = {}) {
-  const [sourceIds, setSourceIds] = useState(() => saved?.sources || defaultSources(analyses));
+export function useComparison(allAnalyses, { tabs = [], selections = {}, saved = null, onChange } = {}) {
+  const [sourceIds, setSourceIds] = useState(() => saved?.sources || defaultSources(allAnalyses));
+  // Cada fuente se reconoce por su archivo: un análisis con otro archivo no ocupa
+  // el lugar de una fuente guardada que todavía no volvió. Se ajusta durante el render.
+  const [binding, setBinding] = useState(() => ({ files: saved?.files || {}, bound: [] }));
+  const nextBinding = bindSources(binding, sourceIds, allAnalyses);
+  if (nextBinding !== binding) setBinding(nextBinding);
+  const analyses = useMemo(
+    () => recognizedAnalyses(allAnalyses, sourceIds, nextBinding),
+    [allAnalyses, sourceIds, nextBinding]
+  );
+  const files = nextBinding.files;
   const [sheetChoice, setSheetChoice] = useState(() => saved?.sheets || {});
   const [accepted, setAccepted] = useState(() => saved?.accepted || []); // asociaciones que el usuario aceptó
   const [x, setX] = useState(() => saved?.x || NO_CHOICE);               // variable a comparar
@@ -41,8 +54,8 @@ export function useComparison(analyses, { tabs = [], selections = {}, saved = nu
 
   // Cómo está armada la comparación: es lo único que se guarda en el navegador
   const config = useMemo(
-    () => ({ sources: sourceIds, sheets: sheetChoice, x, y, accepted, measure, chart }),
-    [sourceIds, sheetChoice, x, y, accepted, measure, chart]
+    () => ({ sources: sourceIds, files, sheets: sheetChoice, x, y, accepted, measure, chart }),
+    [sourceIds, files, sheetChoice, x, y, accepted, measure, chart]
   );
   const load = (next) => {
     setSourceIds(next.sources);
@@ -69,8 +82,8 @@ export function useComparison(analyses, { tabs = [], selections = {}, saved = nu
 
   // Fuentes guardadas que hoy no pueden entrar (ya no están abiertas, sin archivo o sin columnas)
   const unavailable = useMemo(
-    () => unavailableSources(sourceIds, analyses, tabs, selections),
-    [sourceIds, analyses, tabs, selections]
+    () => unavailableSources(sourceIds, analyses, tabs, selections, files),
+    [sourceIds, analyses, tabs, selections, files]
   );
 
   // --- 1 · Hojas y columnas de las fuentes elegidas ---
@@ -128,12 +141,13 @@ export function useComparison(analyses, { tabs = [], selections = {}, saved = nu
     [withY, y, matching.variables, rows]
   );
 
-  // Mientras una fuente guardada no pueda entrar no se calcula nada: así no se
-  // muestra una comparación distinta de la que el usuario armó.
-  const waiting = unavailable[0];
-  const problem = waiting
-    ? (waiting.kind === 'loading' ? `espera a que termine de recuperarse «${waiting.label}».` : waiting.reason)
-    : configProblem({ analyses, sourceIds, problems, rows, xColumns, yColumns, measure });
+  // Si una fuente guardada no puede entrar: con dos o más disponibles se calcula
+  // con ellas y se avisa cuál falta; con menos se explica qué hacer. Mientras una
+  // se está recuperando se espera, para no mostrar un resultado a medias.
+  const ready = analyses.filter((a) => sourceIds.includes(a.id)).length;
+  const pending = pendingPlan(unavailable, ready);
+  const problem = pending.problem || configProblem({ analyses, sourceIds, problems, rows, xColumns, yColumns, measure });
+  const partialNotice = problem ? '' : pending.notice;
 
   // Una comparación que usa columnas ocultas por defecto (habilitadas) no se guarda
   const usesProtected = useMemo(
@@ -243,7 +257,8 @@ export function useComparison(analyses, { tabs = [], selections = {}, saved = nu
   // ya no está abierto se va también lo que era solo suyo; el resto se conserva.
   const removeUnavailable = (id) => {
     setPristine(false);
-    load(tabs.some((t) => t.id === id) ? { ...config, sources: sourceIds.filter((s) => s !== id) } : removeSource(config, id));
+    const keepsItsSheets = tabs.some((t) => t.id === id) && unavailable.find((u) => u.id === id)?.kind !== 'other-file';
+    load(keepsItsSheets ? { ...config, sources: sourceIds.filter((s) => s !== id) } : removeSource(config, id));
   };
 
   // «Borrar comparación guardada»: todo vuelve a como se abre por primera vez
@@ -261,7 +276,7 @@ export function useComparison(analyses, { tabs = [], selections = {}, saved = nu
     armed: !pristine, usesProtected, removeUnavailable, reset,
     sourcesLoading, sourcesError,
     variables: matching.variables, suggestions: matching.suggestions, conflicts: matching.conflicts, accepted,
-    x, y, xColumns, yColumns, measure, withY, problem,
+    x, y, xColumns, yColumns, measure, withY, problem, partialNotice,
     result, resultError, resultLoading, chart: chartShown,
     toggleSource, toggleSheet, excludeRepeated, dismissLost, retry,
     pickX, pickY, setXColumn, setYColumn, acceptSuggestion, undoAccepted, setMeasure: pickMeasure, setChart: pickChart,

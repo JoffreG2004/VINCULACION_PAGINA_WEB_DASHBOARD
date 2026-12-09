@@ -200,3 +200,28 @@ describe('pestaña «Comparación»', () => {
     expect(activeTab(s).id).toBe('a2');
   });
 });
+
+describe('un análisis nuevo no toma el identificador de una fuente guardada', () => {
+  it('sin nada reservado todo sigue igual', () => {
+    expect(initialTabs({}, [])).toEqual(initialTabs());
+    expect(initialTabs({ a2: { name: 'Sur', charts: [] } }, undefined).nextNumber).toBe(3);
+  });
+
+  it('con tableros guardados, el siguiente número salta las fuentes de la Comparación que no volvieron', () => {
+    const s = initialTabs({ a1: { name: '', charts: [] } }, ['a1', 'a2', 'a4']);
+    expect(s.tabs.map((t) => t.id)).toEqual(['a1']);
+    expect(s.nextNumber).toBe(5);
+    expect(tabsReducer(s, { type: 'add' }).tabs.map((t) => t.id)).toEqual(['a1', 'a5']);
+  });
+
+  it('sin tableros guardados, el análisis vacío inicial tampoco toma un identificador reservado', () => {
+    const s = initialTabs({}, ['a1', 'a2']);
+    expect(s.tabs.map((t) => t.id)).toEqual(['a3']);
+    expect(s.activeId).toBe('a3');
+    expect(s.nextNumber).toBe(4);
+  });
+
+  it('ignora lo que no es un identificador de análisis', () => {
+    expect(initialTabs({}, ['comparacion', 'x9', null, 7, 'a0']).tabs.map((t) => t.id)).toEqual(['a1']);
+  });
+});

@@ -74,8 +74,9 @@ export function matchColumns(sheets = [], manual = []) {
       conflicts.push({ name: title, detail: kindConflictDetail(members), members });
       return;
     }
-    // si el nombre ya lo usa una asociación del usuario, la columna sigue a la vista con otro nombre
-    const name = takenNames.has(title) ? `${title} (otras hojas)` : title;
+    // si el nombre ya lo usa una asociación del usuario, la columna sigue a la vista con otro nombre;
+    // y una columna del archivo titulada igual que el campo de la unión («Hoja») no puede llamarse así
+    const name = title === SHEET_FIELD ? FILE_SHEET_COLUMN : takenNames.has(title) ? `${title} (otras hojas)` : title;
     same.push({
       name, kind: members[0].kind, norm: members[0].norm, origin: 'same',
       columns: Object.fromEntries(members.map((m) => [m.sheet, m.column])),
@@ -129,6 +130,8 @@ export function defaultUnionSheets(sheets = []) {
 // Unión de hojas dentro del constructor de gráficos
 export const UNION_SHEET = '\u0000hojas-unidas'; // valor interno de «Hoja» cuando se grafican varias juntas
 export const UNION_LABEL = 'Varias hojas (unidas)';
+/** Nombre que toma, dentro de la unión, una columna del archivo que se titula igual que ese campo. */
+export const FILE_SHEET_COLUMN = 'Hoja (columna del archivo)';
 export const SHEET_FIELD = 'Hoja';               // campo nuevo que aparece al unir hojas
 
 export const isUnion = (config) => !!config && config.sheet_name === UNION_SHEET;

@@ -226,7 +226,7 @@ export function UnionDialog({ union, onClose, onUse }) {
 
         <footer className="px-6 py-4 border-t border-[#e3edf6] flex flex-wrap items-center justify-between gap-2.5">
           <p role="status" className="text-xs text-[#56748d] inline-flex items-center gap-1.5">
-            {union.loading || (enough && !union.ready)
+            {union.error ? '' : union.loading || (enough && !union.ready)
               ? <><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Uniendo hojas…</>
               : usable ? `${union.chosen.length} hojas · ${union.rows.toLocaleString('es-EC')} registros en total` : ''}
           </p>

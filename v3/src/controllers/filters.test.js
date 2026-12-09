@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   FILTER_LIMIT_TEXT, MAX_FILTERS, activeFilters, canAddFilter, filterLabel, isFilterActive,
-  numberTextProblem, parseNumberText, plainText, rangeHint, rangeWarning, searchOptions, showNumber,
+  numberTextProblem, orderedRange, parseNumberText, plainText, rangeHint, rangeWarning, searchOptions, showNumber,
 } from './filters';
-import { newFilter, toPayload } from './useChartBuilder';
+import { describeFilters, newFilter, toPayload } from './useChartBuilder';
 
 // Columnas de ejemplo: los nombres no importan, solo el tipo de cada una.
 const grupo = { name: 'Grupo', inferred_type: 'categorical', values: ['Árbol', 'Río', 'Montaña', 'Camión', 'arbusto'] };
@@ -246,5 +246,55 @@ describe('el pedido al servidor no cambia', () => {
       { col: 'Medida', op: 'between', values: [], value: '12.5', value2: '40' },
       { col: 'Día', op: 'gte', values: [], value: '2024-02-01', value2: null },
     ]);
+  });
+});
+
+describe('rango escrito al revés: etiqueta y subtítulo dicen lo mismo', () => {
+  const medida = { name: 'Medida', inferred_type: 'numeric', min: 1, max: 99 };
+  const dia = { name: 'Día', inferred_type: 'date', min: '2024-01-01', max: '2024-12-31' };
+  const cols = { Medida: medida, 'Día': dia };
+  const alReves = { id: 1, col: 'Medida', op: 'between', values: [], value: '40', value2: '12.5' };
+  const fechasAlReves = { id: 2, col: 'Día', op: 'between', values: [], value: '2024-06-30', value2: '2024-02-01' };
+
+  it('orderedRange devuelve menor y mayor, o null si falta un valor', () => {
+    expect(orderedRange(alReves, medida)).toEqual(['12,5', '40']);
+    expect(orderedRange({ ...alReves, value: '12.5', value2: '40' }, medida)).toEqual(['12,5', '40']);
+    expect(orderedRange(fechasAlReves, dia)).toEqual(['2024-02-01', '2024-06-30']);
+    expect(orderedRange({ ...alReves, value2: '' }, medida)).toBeNull();
+    expect(orderedRange({ col: 'Estado', op: 'in', values: ['a'] }, { name: 'Estado', inferred_type: 'categorical' })).toBeNull();
+  });
+
+  it('el subtítulo del gráfico muestra el mismo rango ordenado que la etiqueta', () => {
+    const [subtitulo, subtituloFechas] = describeFilters([alReves, fechasAlReves], cols);
+    expect(subtitulo).toBe('Medida entre 12,5 y 40');
+    expect(subtitulo).toBe(filterLabel(alReves, medida));
+    expect(subtituloFechas).toBe('Día entre 2024-02-01 y 2024-06-30');
+    expect(subtituloFechas).toBe(filterLabel(fechasAlReves, dia));
+  });
+
+  it('un gráfico guardado con el rango al revés se abre igual: lo guardado no cambia, solo cómo se lee', () => {
+    const guardado = JSON.parse(JSON.stringify({ filters: [alReves] }));
+    expect(describeFilters(guardado.filters, cols)).toEqual(['Medida entre 12,5 y 40']);
+    expect(guardado.filters[0]).toMatchObject({ value: '40', value2: '12.5' });
+  });
+
+  it('un rango a medio escribir se sigue mostrando como antes', () => {
+    expect(describeFilters([{ ...alReves, value2: '' }], cols)).toEqual(['Medida entre 40 y …']);
+  });
+});
+
+describe('un valor que no es número da un mensaje claro', () => {
+  it('dice qué pasa, cómo escribirlo y que el filtro no se aplica', () => {
+    const aviso = numberTextProblem('12 kg');
+    expect(aviso).toContain('no es un número');
+    expect(aviso).toContain('coma o punto');
+    expect(aviso).toContain('12,5');
+    expect(aviso).toContain('no se aplica');
+  });
+
+  it('acepta coma o punto y no avisa mientras se empieza a escribir', () => {
+    ['12,5', '12.5', ' 40 ', '-3', '', '-', ','].forEach((t) => expect(numberTextProblem(t)).toBe(''));
+    expect(parseNumberText('12,5')).toBe('12.5');
+    expect(parseNumberText('abc')).toBe(''); // lo que no es número no llega al servidor
   });
 });

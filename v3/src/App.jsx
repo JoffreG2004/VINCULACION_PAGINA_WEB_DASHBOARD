@@ -24,7 +24,8 @@ export function App() {
   // Comparación guardada en el navegador (solo cómo estaba armada, nunca los datos)
   const [compareAtStart] = useState(() => readSavedComparison(browserStorage()));
   const [state, dispatch] = useReducer(tabsReducer, savedAtStart, (saved) => {
-    const tabs = initialTabs(saved);
+    // un análisis nuevo no toma el identificador de una fuente guardada de la Comparación
+    const tabs = initialTabs(saved, compareAtStart?.config?.sources);
     if (!compareAtStart?.open) return tabs;
     // La pestaña «Comparación» vuelve abierta, pero se empieza viendo un análisis, como siempre
     return tabsReducer(tabsReducer(tabs, { type: 'open-compare' }), { type: 'activate', id: tabs.activeId });

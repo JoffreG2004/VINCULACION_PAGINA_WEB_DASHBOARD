@@ -5,8 +5,9 @@ import { MEASURES, splitSheetKey } from './comparison';
  * v6 · La «Comparación» que no se pierde al recargar. Reglas puras.
  *
  * En el navegador se guarda únicamente CÓMO está armada la comparación: qué
- * análisis son fuente, qué hojas entran, qué columna de cada hoja se compara,
- * la medida y el tipo de vista. Nunca filas, valores de celdas ni resultados:
+ * análisis son fuente (y el nombre del archivo de cada uno, para reconocerlo al
+ * volver), qué hojas entran, qué columna de cada hoja se compara, la medida y
+ * el tipo de vista. Nunca filas, valores de celdas ni resultados:
  * al volver, todo se recalcula con los archivos cargados.
  *
  * Una comparación que usa una columna oculta por defecto (habilitada por el
@@ -45,12 +46,19 @@ const cleanChoice = (value) => ({ name: text(value?.name), overrides: cleanColum
 
 /**
  * Solo los campos de configuración, con sus límites; cualquier otro (resultados,
- * filas, nombres de archivos) se descarta. Devuelve null si no es una configuración.
+ * filas) se descarta. Lo guardado antes de que existiera `files` se sigue leyendo. Devuelve null si no es una configuración.
  */
 export function sanitizeComparison(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.sources)) return null;
   return {
     sources: [...new Set(raw.sources.filter(isAnalysisId))].slice(0, MAX_SOURCES),
+    // archivo con el que se armó cada fuente: { [id del análisis]: nombre del archivo }
+    files: Object.fromEntries(
+      entries(raw.files)
+        .filter(([id, name]) => isAnalysisId(id) && raw.sources.includes(id) && typeof name === 'string' && name.length > 0)
+        .slice(0, MAX_SOURCES)
+        .map(([id, name]) => [id, text(name)])
+    ),
     // hojas que el usuario marcó o desmarcó (incluye resúmenes y repetidas excluidas)
     sheets: Object.fromEntries(
       entries(raw.sheets).filter(([key]) => validKey(key)).slice(0, MAX_SHEETS).map(([key, included]) => [key, !!included])
@@ -131,6 +139,77 @@ export function protectedBySource(selections = {}) {
   );
 }
 
+// --- Cada fuente se reconoce por su archivo ---------------------------------- //
+
+/**
+ * Una fuente es «el análisis X con el archivo F». Al volver a abrir la app, un
+ * análisis solo ocupa el lugar de una fuente guardada si tiene ese mismo
+ * archivo; si en su lugar hay otro archivo, la fuente sigue pendiente.
+ *
+ * state: { files: { [id]: nombre del archivo }, bound: [ids ya reconocidos en esta sesión] }.
+ * Devuelve el mismo objeto si nada cambia.
+ *  - Fuente sin archivo anotado, o con el mismo archivo: queda reconocida.
+ *  - Fuente ya reconocida cuyo análisis cambia de archivo (el usuario cargó otro
+ *    en esa pestaña): sigue siendo esa fuente, con el archivo nuevo.
+ *  - Lo que deja de ser fuente se olvida.
+ */
+export function bindSources(state, sourceIds = [], analyses = []) {
+  const files = {};
+  const bound = [];
+  sourceIds.forEach((id) => {
+    const analysis = analyses.find((a) => a.id === id);
+    const known = state?.files?.[id] || '';
+    const wasBound = (state?.bound || []).includes(id);
+    if (!analysis) {
+      if (known) files[id] = known;
+      if (wasBound) bound.push(id);
+      return;
+    }
+    const current = analysis.fileName || '';
+    if (wasBound || !known || known === current) {
+      if (current || known) files[id] = current || known;
+      bound.push(id);
+    } else {
+      files[id] = known; // hay otro archivo en su lugar: la fuente sigue pendiente
+    }
+  });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  return same(files, state?.files || {}) && same(bound, state?.bound || []) ? state : { files, bound };
+}
+
+/** Análisis que pueden entrar: se quitan los que ocupan el lugar de una fuente pendiente con otro archivo. */
+export function recognizedAnalyses(analyses = [], sourceIds = [], state = null) {
+  const bound = new Set(state?.bound || []);
+  return analyses.filter((a) => !sourceIds.includes(a.id) || bound.has(a.id) || !state?.files?.[a.id]);
+}
+
+/**
+ * Qué hacer cuando hay fuentes guardadas que hoy no pueden entrar.
+ * unavailable: salida de unavailableSources · ready: cuántas fuentes sí están.
+ *  - Si alguna se está recuperando, se espera (problem).
+ *  - Con dos o más fuentes disponibles se calcula con ellas y se avisa cuál falta (notice).
+ *  - Con menos de dos no hay con qué comparar: se explica qué hacer (problem).
+ */
+export function pendingPlan(unavailable = [], ready = 0) {
+  const loading = unavailable.find((u) => u.kind === 'loading');
+  if (loading) return { problem: `espera a que termine de recuperarse «${loading.label}».`, notice: '' };
+  if (unavailable.length === 0) return { problem: '', notice: '' };
+  const names = unavailable.map((u) => `«${u.label}»`).join(', ');
+  if (ready < 2) {
+    const have = ready === 1 ? 'solo hay una fuente disponible' : 'no hay ninguna fuente disponible';
+    return {
+      problem: `hacen falta al menos dos fuentes y ${have}, porque ${unavailable.length === 1 ? 'falta' : 'faltan'} ${names}. ${unavailable[0].reason} También puedes marcar otro análisis en «1 · Fuentes y hojas».`,
+      notice: '',
+    };
+  }
+  return {
+    problem: '',
+    notice: unavailable.length === 1
+      ? `Esta comparación se calculó sin ${names}, que estaba entre las fuentes y ahora no se puede usar. Los valores corresponden solo a las ${ready} fuentes disponibles. En «1 · Fuentes y hojas» está el motivo y cómo resolverlo.`
+      : `Esta comparación se calculó sin ${names}, que estaban entre las fuentes y ahora no se pueden usar. Los valores corresponden solo a las ${ready} fuentes disponibles. En «1 · Fuentes y hojas» está el motivo de cada una y cómo resolverlo.`,
+  };
+}
+
 // --- Fuentes guardadas que ahora no se pueden usar -------------------------- //
 
 /**
@@ -139,22 +218,33 @@ export function protectedBySource(selections = {}) {
  *
  * analyses: los que sí pueden ser fuente · tabs: pestañas abiertas ·
  * selections: lo que informa cada análisis ({ fileId, groups, resuming }).
+ * files: { [id]: nombre del archivo con el que se armó la fuente }; con él se
+ *   nombra la fuente por su archivo y no por su posición.
  * kind: 'missing' (ya no está abierto) · 'loading' (se está recuperando) ·
- *       'expired' (sin archivo cargado: su sesión expiró) · 'no-columns'.
+ *       'expired' (sin archivo cargado: su sesión expiró) · 'no-columns' ·
+ *       'other-file' (su pestaña tiene ahora otro archivo).
  */
-export function unavailableSources(sourceIds = [], analyses = [], tabs = [], selections = {}) {
+export function unavailableSources(sourceIds = [], analyses = [], tabs = [], selections = {}, files = {}) {
   const usable = new Set(analyses.map((a) => a.id));
   return sourceIds.filter((id) => !usable.has(id)).map((id) => {
     const tab = tabs.find((t) => t.id === id);
     if (!tab) {
-      const label = `Análisis ${String(id).slice(1)}`;
+      const label = (files || {})[id] || `Análisis ${String(id).slice(1)}`;
       return {
         id, label, kind: 'missing',
-        reason: `«${label}» ya no está abierto: se cerró o no tenía gráficos guardados en «Mi tablero» al recargar la página. Quítalo de la comparación; las demás fuentes siguen como estaban.`,
+        reason: `«${label}» ya no está abierto: se cerró o no tenía gráficos guardados en «Mi tablero» al recargar la página. Quítalo de la comparación; las demás fuentes siguen como estaban. Si quieres compararlo de nuevo, carga ese archivo en un análisis nuevo y márcalo como fuente.`,
       };
     }
     const label = tabLabel(tab);
     const selection = (selections || {})[id];
+    const expected = (files || {})[id] || '';
+    const current = selection?.fileName || tab.fileName || '';
+    if (expected && current && current !== expected && tab.fileId && !tab.expired && !selection?.resuming) {
+      return {
+        id, label: expected, kind: 'other-file',
+        reason: `Esta comparación se armó con el archivo «${expected}», y la pestaña «${label}» tiene ahora otro archivo. Carga «${expected}» en esa pestaña, o quítalo de la comparación para poder usar el archivo actual.`,
+      };
+    }
     if (!selection || selection.resuming) {
       return { id, label, kind: 'loading', reason: `Recuperando «${label}»…` };
     }

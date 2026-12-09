@@ -58,7 +58,7 @@ export function parseNumberText(text) {
 export function numberTextProblem(text) {
   const t = String(text ?? '').trim();
   if (HALF_WRITTEN.test(t) || parseNumberText(t) !== '') return '';
-  return 'Escribe solo el número, por ejemplo 12,5.';
+  return 'Eso no es un número. Escribe solo cifras, con coma o punto para los decimales (por ejemplo 12,5). Mientras tanto, este filtro no se aplica.';
 }
 
 function toNumber(v) {
@@ -82,6 +82,21 @@ function readValue(kind, v) {
 }
 
 const show = (kind, v) => (kind === 'date' ? v : showNumber(v));
+
+/**
+ * Rango «entre» ya ordenado y listo para mostrar: [menor, mayor]. Es el mismo
+ * orden que usa el servidor al filtrar, así la etiqueta y el subtítulo del
+ * gráfico dicen lo mismo aunque se haya escrito al revés. null si falta un valor.
+ */
+export function orderedRange(f, col) {
+  const kind = kindOf(col);
+  if (!f || kind === 'categorical') return null;
+  const a = readValue(kind, f.value);
+  const b = readValue(kind, f.value2);
+  if (a === null || b === null) return null;
+  const [low, high] = a <= b ? [a, b] : [b, a];
+  return [show(kind, low), show(kind, high)];
+}
 
 /* ---------- Filtro activo y su etiqueta ---------- */
 
@@ -113,9 +128,8 @@ export function filterLabel(f, col) {
   }
   const a = readValue(kind, f.value);
   if (f.op === 'between') {
-    const b = readValue(kind, f.value2);
-    const [low, high] = a <= b ? [a, b] : [b, a]; // el servidor ordena el rango igual
-    return `${col.name} entre ${show(kind, low)} y ${show(kind, high)}`;
+    const [low, high] = orderedRange(f, col); // el servidor ordena el rango igual
+    return `${col.name} entre ${low} y ${high}`;
   }
   const word = (kind === 'date' ? DATE_OPS : NUMBER_OPS)[f.op];
   return `${col.name} ${word} ${show(kind, a)}`;

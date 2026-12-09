@@ -245,3 +245,35 @@ describe('cómo se escribe el resultado', () => {
     expect(resultNotes(limpio)).toEqual([]);
   });
 });
+
+describe('registros sin dato en la variable comparada', () => {
+  const base = { x_label: 'Sexo', labels: ['F', 'M'], suppressed: 0, y_non_numeric: 0 };
+  const conVacios = {
+    ...base,
+    series: [
+      { name: 'Norte', values: [130, 132], flags: ['', ''], total: 262, rows: 264, no_value: 2 },
+      { name: 'Sur', values: [150, 144], flags: ['', ''], total: 294, rows: 294, no_value: 0 },
+      { name: 'Este', values: [10, 9], flags: ['', ''], total: 19, rows: 20, no_value: 1 },
+    ],
+  };
+
+  it('la tabla dice cuántos registros de cada fuente no entran', () => {
+    expect(summaryTable(conVacios).noValue).toEqual(['2', '0', '1']);
+    expect(summaryTable(conVacios).totals).toEqual(['262', '294', '19']);
+  });
+
+  it('una nota explica por qué los registros analizados son menos que los de las hojas', () => {
+    const notas = resultNotes(conVacios);
+    expect(notas).toHaveLength(2);
+    expect(notas[0]).toBe('«Norte»: 2 registros no tienen dato en «Sexo» y no entran en la comparación. Por eso se analizan 262 de los 264 registros de sus hojas.');
+    expect(notas[1]).toMatch(/^«Este»: 1 registro no tiene dato en «Sexo» y no entra /);
+  });
+
+  it('si a ninguna fuente le falta dato no se agrega nada', () => {
+    const completo = { ...base, series: conVacios.series.map((s) => ({ ...s, total: s.rows, no_value: 0 })) };
+    expect(summaryTable(completo).noValue).toBeNull();
+    expect(resultNotes(completo)).toEqual([]);
+    // respuestas sin estos campos (anteriores) tampoco rompen
+    expect(summaryTable({ ...base, series: [{ name: 'A', values: [1, 2], flags: ['', ''], total: 3 }] }).noValue).toBeNull();
+  });
+});

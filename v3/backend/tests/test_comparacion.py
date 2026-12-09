@@ -609,3 +609,43 @@ def test_la_union_de_hojas_no_es_una_hoja_que_se_pueda_elegir_como_fuente():
         _fuente("a2", otro, "Enero", {"Registros": "Estado"}),
     ])
     assert r.status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# Registros sin dato en la variable comparada
+# --------------------------------------------------------------------------- #
+def test_los_registros_sin_dato_en_la_variable_se_informan_por_fuente():
+    """Si a unos registros les falta el dato de la variable, no entran en la
+    comparación: la respuesta dice cuántos son y cuántos registros tienen las hojas,
+    para que «registros analizados» no parezca un error de conteo."""
+    con_vacios = [dict(r) for r in ENERO]
+    con_vacios[0]["estado"] = None
+    con_vacios[5]["estado"] = None
+    a, b = _archivo(con_vacios), _archivo(FEBRERO)
+    datos = _comparar("count", [
+        _fuente("a1", a, "Enero", {"Registros": "Estado"}),
+        _fuente("a2", b, "Febrero", {"Registros": "Estado"}),
+    ]).json()
+    assert datos["comparable"] is True
+    uno, dos = _serie(datos, "a1"), _serie(datos, "a2")
+    assert (uno["rows"], uno["total"], uno["no_value"]) == (len(ENERO), len(ENERO) - 2, 2)
+    assert (dos["rows"], dos["total"], dos["no_value"]) == (len(FEBRERO), len(FEBRERO), 0)
+    # nada se oculta por tamaño de grupo: la diferencia es solo por los vacíos
+    assert datos["suppressed"] == 0
+    assert sum(v for v in uno["values"] if v is not None) == uno["total"]
+
+
+def test_los_registros_de_varias_hojas_de_una_fuente_se_suman():
+    fid = _subir(_libro_tres_sedes())["file_id"]
+    otro = _archivo(ENERO)
+    hojas = ("Sede Norte", "Sede Sur", "Sede Centro")
+    descritas = client.post("/api/excel/compare/sources", json={"sources": [{"id": "a1", "file_id": fid, "sheets": [
+        {"sheet_name": n, "columns": None} for n in hojas]}]}).json()
+    filas = sum(s["rows"] for s in descritas["sources"][0]["sheets"])
+    datos = _comparar("count", [
+        _fuente("a1", fid, "Sedes", {n: "Turno" for n in hojas}),
+        _fuente("a2", otro, "Enero", {"Registros": "Turno"}),
+    ]).json()
+    serie = _serie(datos, "a1")
+    assert serie["rows"] == filas
+    assert serie["no_value"] == serie["rows"] - serie["total"] >= 0

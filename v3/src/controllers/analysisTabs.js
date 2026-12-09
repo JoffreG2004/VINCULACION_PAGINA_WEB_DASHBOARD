@@ -34,20 +34,32 @@ export const COMPARE_LABEL = 'Comparación';
  * Pestañas al abrir la app. Sin nada guardado hay un análisis vacío. Si hay
  * tableros guardados en el navegador ({ [id]: { name, charts } }), vuelve una
  * pestaña por cada uno, con su mismo identificador y su nombre.
+ *
+ * reserved: identificadores que ya tienen dueño aunque su pestaña no vuelva (las
+ * fuentes de la Comparación guardada). Un análisis nuevo nunca recibe uno de
+ * ellos: así no ocupa el lugar de una fuente que todavía no regresó.
  */
-export function initialTabs(saved = {}) {
+export function initialTabs(saved = {}, reserved = []) {
+  const numberOf = (id) => Number(String(id).slice(1));
+  const isNumber = (n) => Number.isInteger(n) && n > 0;
+  const taken = (reserved || []).filter((id) => /^a\d+$/.test(String(id))).map(numberOf).filter(isNumber);
+  const after = (n) => Math.max(n, ...taken) + 1;
   const numbers = Object.keys(saved || {})
-    .map((id) => Number(String(id).slice(1)))
-    .filter((n) => Number.isInteger(n) && n > 0)
+    .map(numberOf)
+    .filter(isNumber)
     .sort((a, b) => a - b)
     .slice(0, MAX_ANALYSES);
-  if (numbers.length === 0) return { tabs: [newTab(1)], activeId: 'a1', nextNumber: 2, compareOpen: false };
+  if (numbers.length === 0) {
+    // sin tableros guardados se empieza con un análisis vacío, en un número que nadie tenga
+    const first = taken.length ? after(0) : 1;
+    return { tabs: [newTab(first)], activeId: `a${first}`, nextNumber: first + 1, compareOpen: false };
+  }
   const tabs = numbers.map((n) => {
     const record = saved[`a${n}`];
     const name = String(record.name || '').trim().slice(0, MAX_NAME_LENGTH);
     return { ...newTab(n), ...(name ? { name, renamed: true } : {}), savedCharts: (record.charts || []).length };
   });
-  return { tabs, activeId: tabs[0].id, nextNumber: numbers[numbers.length - 1] + 1, compareOpen: false };
+  return { tabs, activeId: tabs[0].id, nextNumber: after(numbers[numbers.length - 1]), compareOpen: false };
 }
 
 /** Cerrar pide confirmación si hay algo que perder: un archivo cargado o gráficos guardados. */
