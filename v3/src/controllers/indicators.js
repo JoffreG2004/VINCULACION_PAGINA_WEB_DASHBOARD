@@ -8,13 +8,18 @@
  *   threshold: { name, type, source, cuts: [n], labels: [n+1], missing_label, by?: { column, cases: [{ values, cuts }] } }
  *   combine:   { name, type, conditions: [{ source, op, value }], mode: 'any' | 'all', labels: [sí, no], missing_label }
  *   ratio:     { name, type, a, b, power: 1 | 2, b_scale }
+ *   grade:     (v7) { name, type, parts: [{ source, cuts, min, max }], labels, missing_label, by? }
+ *              varias columnas con los mismos grupos: vale el grupo más alto.
+ *
+ * `aliases` (v7): { nombre común: { hoja: título real } }, lo que el usuario mapeó.
+ * `health` (v7): lo creó el mapeo; al volver a mapear se reemplaza.
  *
  * Un valor exactamente igual a un corte pertenece al grupo de arriba («o más»).
  */
 
 export const MAX_INDICATORS = 30;
 export const MAX_CUTS = 8;
-export const TYPE_LABEL = { threshold: 'Por umbral', combine: 'Combina columnas', ratio: 'Razón entre columnas' };
+export const TYPE_LABEL = { threshold: 'Por umbral', combine: 'Combina columnas', ratio: 'Razón entre columnas', grade: 'Rangos de salud' };
 export const OP_LABEL = { '>=': 'es igual o mayor que', '>': 'es mayor que', '<=': 'es igual o menor que', '<': 'es menor que' };
 const OP_SHORT = { '>=': '≥', '>': '>', '<=': '≤', '<': '<' };
 
@@ -34,11 +39,23 @@ export const fmt = (n) => Number(n).toLocaleString('es-EC', { maximumFractionDig
 let seq = 0;
 export const newIndicatorId = () => `i${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+function sanitizeAliases(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  return Object.fromEntries(Object.entries(raw).slice(0, 12).map(([name, bySheet]) => [
+    text(name), Object.fromEntries(Object.entries(bySheet && typeof bySheet === 'object' ? bySheet : {}).slice(0, 60)
+      .map(([sheet, title]) => [String(sheet).slice(0, 200), String(title).slice(0, 200)])),
+  ]));
+}
+
 /** Solo los campos de la definición, con límites. null si no tiene forma de indicador. */
 export function sanitizeIndicator(raw) {
   if (!raw || typeof raw !== 'object' || !TYPE_LABEL[raw.type]) return null;
   const numbers = (list, max) => (Array.isArray(list) ? list : []).slice(0, max).map(parseNumber).filter((n) => n !== null);
-  const base = { id: text(raw.id, 40) || newIndicatorId(), name: text(raw.name), type: raw.type };
+  const aliases = sanitizeAliases(raw.aliases);
+  const base = {
+    id: text(raw.id, 40) || newIndicatorId(), name: text(raw.name), type: raw.type,
+    ...(Object.keys(aliases).length ? { aliases } : {}), ...(raw.health ? { health: true } : {}),
+  };
   if (!base.name) return null;
   if (raw.type === 'ratio') {
     const scale = parseNumber(raw.b_scale);
@@ -66,6 +83,12 @@ export function sanitizeIndicator(raw) {
       })),
     }
     : null;
+  if (raw.type === 'grade') {
+    const parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 3).map((p) => ({
+      source: text(p?.source, 200), cuts: numbers(p?.cuts, MAX_CUTS), min: parseNumber(p?.min), max: parseNumber(p?.max),
+    })).filter((p) => p.source);
+    return parts.length ? { ...base, parts, labels, missing_label: missing, ...(by ? { by } : {}) } : null;
+  }
   return { ...base, source: text(raw.source, 200), cuts: numbers(raw.cuts, MAX_CUTS), labels, missing_label: missing, ...(by ? { by } : {}) };
 }
 
@@ -83,16 +106,21 @@ export function sourcesOf(def) {
   if (!def) return [];
   if (def.type === 'ratio') return [def.a, def.b].filter(Boolean);
   if (def.type === 'combine') return (def.conditions || []).map((c) => c.source).filter(Boolean);
+  // la columna de `by` es opcional en los rangos: sin ella se usan los cortes generales
+  if (def.type === 'grade') return (def.parts || []).map((p) => p.source).filter(Boolean);
   return [def.source, def.by?.column].filter(Boolean);
 }
 
-/** Columnas del archivo que hay detrás de un indicador (también a través de otro indicador). */
-export function rootSources(def, all = []) {
+/**
+ * Columnas del archivo que hay detrás de un indicador (también a través de otro indicador).
+ * sheet (v7): en esa hoja se devuelven los títulos reales que mapeó el usuario.
+ */
+export function rootSources(def, all = [], sheet = null) {
   const byName = Object.fromEntries(all.map((d) => [d.name, d]));
   const out = new Set();
   const visit = (d, depth) => sourcesOf(d).forEach((name) => {
     if (byName[name] && byName[name] !== d && depth < 5) visit(byName[name], depth + 1);
-    else out.add(name);
+    else out.add((sheet !== null && d.aliases?.[name]?.[sheet]) || name);
   });
   visit(def, 0);
   return [...out];
@@ -119,7 +147,9 @@ export function dependentsOf(all = [], name) {
 
 /** ¿Usa alguna columna oculta por defecto que el usuario habilitó? (no se guarda en el navegador) */
 export function usesProtectedName(def, all, protectedNames) {
-  return rootSources(def, all).some((name) => protectedNames.has(name));
+  const titles = [def, ...neededIndicators(all, sourcesOf(def))]
+    .flatMap((d) => Object.values(d.aliases || {}).flatMap((bySheet) => Object.values(bySheet)));
+  return [...rootSources(def, all), ...titles].some((name) => protectedNames.has(name));
 }
 
 const cutRanges = (cuts, labels) => labels.map((label, i) => {
@@ -128,6 +158,16 @@ const cutRanges = (cuts, labels) => labels.map((label, i) => {
   if (i === cuts.length) return `${fmt(cuts[i - 1])} o más: «${label}»`;
   return `de ${fmt(cuts[i - 1])} a menos de ${fmt(cuts[i])}: «${label}»`;
 });
+
+/** Como cutRanges, pero dos cortes iguales dejan vacío el grupo de en medio y no se nombra. */
+function gradeRanges(cuts = [], labels = []) {
+  return labels.map((label, i) => {
+    if (i > 0 && i < cuts.length && cuts[i] === cuts[i - 1]) return '';
+    if (i === 0) return `menos de ${fmt(cuts[0])} «${label}»`;
+    if (i === cuts.length) return `${fmt(cuts[i - 1])} o más «${label}»`;
+    return `de ${fmt(cuts[i - 1])} a menos de ${fmt(cuts[i])} «${label}»`;
+  }).filter(Boolean).join(' · ');
+}
 
 /** El corte que usa el indicador, en palabras. Siempre se muestra junto al indicador. */
 export function ruleText(def) {
@@ -141,6 +181,12 @@ export function ruleText(def) {
     const conds = (def.conditions || []).map((c) => `«${c.source}» ${OP_SHORT[c.op] || c.op} ${fmt(c.value)}`);
     const joiner = def.mode === 'all' ? ' y ' : ' o ';
     return `Si ${conds.join(joiner)}: «${def.labels?.[0] || ''}»; si no: «${def.labels?.[1] || ''}».${missing}`;
+  }
+  if (def.type === 'grade') {
+    const own = (def.parts || []).map((p) => `«${p.source}»: ${gradeRanges(p.cuts, def.labels || [])}.`);
+    const cases = (def.by?.cases || []).map((c) => `Si «${def.by.column}» es ${c.values.map((v) => `«${v}»`).join(' o ')}: ${gradeRanges(c.cuts, def.labels || [])}.`);
+    const general = cases.length ? [...cases, `En los demás casos, ${own[0]}`] : own;
+    return `${general.join(' ')}${(def.parts || []).length > 1 ? ' Vale el grupo más alto.' : ''}${missing}`;
   }
   const parts = [];
   if ((def.cuts || []).length) parts.push(`«${def.source}»: ${cutRanges(def.cuts, def.labels || []).join(' · ')}.`);

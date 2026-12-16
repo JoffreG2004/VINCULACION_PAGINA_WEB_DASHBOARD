@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart2,
   PieChart as PieChartIcon,
   TrendingUp,
+  Grid3x3,
   ChevronDown,
   Columns3,
   FileSpreadsheet,
@@ -13,6 +14,7 @@ import {
   Loader2,
   MousePointerClick,
   LayoutGrid,
+  HeartPulse,
 } from 'lucide-react';
 import { useChartBuilder } from '../controllers/useChartBuilder';
 import { useSavedBoard } from '../controllers/useSavedBoard';
@@ -24,6 +26,14 @@ import { useIndicators } from '../controllers/useIndicators';
 import { BoardPanel } from './builder/BoardPanel';
 import { SidebarChartConfig } from './builder/SidebarChartConfig';
 import { ChartView } from './builder/ChartView';
+import { MappingDialog } from './builder/MappingDialog';
+import { MatrixView } from './builder/MatrixView';
+import { SidebarMatrixConfig } from './builder/SidebarMatrixConfig';
+import { DiabetesView } from './builder/DiabetesView';
+import { hasGlucose } from '../controllers/diabetesRisk';
+import { mappedCount, mappedVariables, suggestMapping } from '../controllers/columnMapping';
+import { defaultMatrix } from '../controllers/matrix';
+import { convertChart } from '../controllers/chartRules';
 import {
   ResponsiveContainer,
   BarChart,
@@ -58,6 +68,12 @@ const CHART_MENUS = [
     kicker: 'OPCIÓN 3',
     label: 'Tendencia / Líneas',
     icon: TrendingUp,
+  },
+  {
+    id: 'matrix',
+    kicker: 'OPCIÓN 4',
+    label: 'Matriz X / Y',
+    icon: Grid3x3,
   },
 ];
 
@@ -254,13 +270,18 @@ function DynamicChartRenderer({ chartData }) {
 // v3 · Mi tablero: gráficos guardados desde Gráfica Pastel / Barras / Tendencia
 const TOOL_MENUS = [
   { id: 'board', kicker: 'GUARDADOS', label: 'Mi tablero', icon: LayoutGrid },
+  { id: 'diabetes', kicker: 'SALUD', label: 'Indicio de diabetes', icon: HeartPulse },
 ];
 // Cada opción del menú usa un tipo de gráfico fijo; el resto se configura en la barra lateral
-const CHART_OF_MENU = { pie: 'donut', bar: 'bar', line: 'line' };
-const MENU_OF_CHART = { donut: 'pie', bar: 'bar', barh: 'bar', stacked: 'bar', line: 'line' };
+const CHART_OF_MENU = { pie: 'donut', bar: 'bar', line: 'line', matrix: 'heatmap' };
+const MENU_OF_CHART = { donut: 'pie', bar: 'bar', barh: 'bar', stacked: 'bar', line: 'line', heatmap: 'matrix' };
 
 const NO_PROTECTED = new Set();
+const NO_MAPPING = {};
+const NO_GROUPS = [];
 const NO_INDICATORS = [];
+// Archivos en los que ya se ofreció mapear al entrar: no se vuelve a abrir solo
+const offered = new Set();
 
 export function DashboardView({
   fileId,
@@ -278,6 +299,10 @@ export function DashboardView({
   savedCharts,
   onSavedChartsChange,
   protectedIds,
+  mapping = NO_MAPPING,
+  mappingGroups = NO_GROUPS,
+  learnedTitles = NO_MAPPING,
+  onApplyMapping,
   indicators = NO_INDICATORS,
   onIndicatorsChange,
   unsavedIndicators = 0,
@@ -289,16 +314,55 @@ export function DashboardView({
   // v6 · con gráficos guardados por recuperar se entra directo a «Mi tablero»
   const [mode, setMode] = useState(() => (savedCharts?.length > 0 ? 'board' : 'classic'));
   const [toast, setToast] = useState('');
+  const [firstNote, setFirstNote] = useState(''); // v7 · qué se ajustó al cambiar de tipo de gráfico
   // v6 · unir varias hojas del mismo Excel (aparece como una hoja más, con el campo «Hoja»)
-  const union = useSheetUnion({ fileId, groupedSelected });
+  const mapped = useMemo(() => mappedVariables(mapping), [mapping]);
+  const mappedRoles = mappedCount(mapping);
+  const union = useSheetUnion({ fileId, groupedSelected, mapped });
   const [unionOpen, setUnionOpen] = useState(false);
   // v6 · indicadores definidos por el usuario: se ofrecen como columnas donde se pueden calcular
   const indicatorInfo = useIndicators({ fileId, groupedSelected, union: union.group ? union.applied : null, indicators });
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const builder = useChartBuilder({
     fileId, groupedSelected, unionGroup: union.group, unionDefinition: union.applied,
-    indicators, indicatorColumns: indicatorInfo.columns,
+    indicators, indicatorColumns: indicatorInfo.columns, mapping,
   });
+  // v7 · mapear columnas. Al confirmar se abre la matriz, con las hojas ya unidas si hay varias.
+  // La primera vez, si los títulos parecen de glicemia o presión, se abre solo con las sugerencias (nada se usa sin confirmar).
+  const [mappingOpen, setMappingOpen] = useState(() => {
+    if (mode === 'board' || mappedRoles > 0 || offered.has(fileId)) return false;
+    return Object.values(suggestMapping(mappingGroups, learnedTitles).mapping).some((row) => row.glicemia || row.sistolica);
+  });
+  useEffect(() => { offered.add(fileId); }, [fileId]);
+  const [opening, setOpening] = useState(false);
+  const joins = union.chosen.length >= 2;
+  const joined = joins && union.ready && !!union.group;
+  // se espera a que la unión ya incluya las columnas recién mapeadas
+  if (opening && union.upToDate && (!joins || joined || union.error)) {
+    const plain = mappingGroups.find((g) => mapping[g.sheet] && !g.summary) || mappingGroups[0];
+    const group = builder.groups.find((g) => g.sheet === (joined ? UNION_SHEET : plain?.sheet));
+    setOpening(false);
+    if (group) {
+      if (builder.config?.sheet_name !== group.sheet) builder.setSheet(group.sheet);
+      builder.update({ chart: 'heatmap', top: 0, order: '', pct: false, ...defaultMatrix(group.columns, group.sheet, mapping) });
+    }
+  }
+  const confirmMapping = async (next) => {
+    await onApplyMapping(next);
+    setMappingOpen(false);
+    // con glicemia se abre (o se queda en) lo que más importa: qué grupos tienen indicio de diabetes
+    if (mode === 'diabetes' || (mode !== 'chart' && hasGlucose(next))) {
+      onToggleChartMenu(null);
+      setMode('diabetes');
+      notify('Columnas mapeadas.');
+      return;
+    }
+    onToggleChartMenu('matrix');
+    setMode('chart');
+    setOpening(true);
+    notify('Columnas mapeadas.');
+  };
+
   const savedBoard = useSavedBoard({
     fileId, builder, saved: savedCharts, protectedIds: protectedIds || NO_PROTECTED, onChange: onSavedChartsChange,
   });
@@ -318,6 +382,13 @@ export function DashboardView({
     setMode('chart');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [builder, union, onToggleChartMenu, indicators, onIndicatorsChange]);
+  // v7 · abrir en Gráfica de Barras lo mismo que se ve en «Indicio de diabetes»
+  const openBars = (config) => {
+    builder.loadConfig(config);
+    onToggleChartMenu('bar');
+    setMode('chart');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   // Al entrar al dashboard la pantalla queda limpia y el menú de gráficos empieza cerrado
   useEffect(() => { onToggleChartMenu(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -330,15 +401,23 @@ export function DashboardView({
     }
     onToggleChartMenu(menuId);
     setMode('chart');
-    const patch = { chart: CHART_OF_MENU[menuId] };
-    if (menuId === 'line') {
-      const cur = builder.colsByName[builder.config?.x];
-      if (!cur || cur.inferred_type !== 'date') {
-        const dateCol = builder.columns.find((c) => c.inferred_type === 'date');
-        if (dateCol) Object.assign(patch, { x: dateCol.name, top: 0, order: '' });
-      }
+    if (!builder.config) return;
+    // v7 · los mismos campos, acomodados para que el gráfico nuevo tenga sentido
+    const chart = CHART_OF_MENU[menuId];
+    const { patch, notes } = convertChart(builder.config, chart, builder.columns, { sheet: builder.config.sheet_name, mapping });
+    setFirstNote(notes.join(' '));
+    if (menuId === 'matrix' && !(patch.series ?? builder.config.series)) {
+      // sin dos campos todavía: se propone un cruce que se entienda
+      if (mappedRoles > 0) setOpening(true); // con las hojas ya unidas
+      else Object.assign(patch, defaultMatrix(builder.columns, builder.config.sheet_name, mapping));
     }
-    builder.update(patch);
+    builder.update({ ...patch, chart });
+  };
+  // v7 · «Verlo en Gráfica de Barras»: abre otro tipo de gráfico con lo que no cabía en este
+  const goToChart = (chart, patch) => {
+    setFirstNote('');
+    onToggleChartMenu(MENU_OF_CHART[chart]);
+    builder.update({ ...patch, chart });
   };
 
   const handleExportPng = () => {
@@ -406,7 +485,7 @@ export function DashboardView({
               const Icon = tool.icon;
               const on = mode === tool.id;
               return (
-                <button key={tool.id} type="button" onClick={() => { setMode(tool.id); onToggleChartMenu(null); }}
+                <button key={tool.id} type="button" onClick={() => { setMode(tool.id); onToggleChartMenu(null); if (tool.id === 'diabetes' && !hasGlucose(mapping)) setMappingOpen(true); }}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors border-l-4 ${
                     on ? 'bg-[#e6f0fa] border-[#1d5b90] text-[#1d5b90] rounded-r-lg' : 'border-transparent text-[#23415e] hover:bg-[#f4f8fc] rounded-lg'}`}>
                   <Icon className={`w-4 h-4 shrink-0 ${on ? 'text-[#1d5b90]' : 'text-[#56748d]'}`} strokeWidth={2} />
@@ -474,8 +553,13 @@ export function DashboardView({
                     />
                   </button>
 
-                  {isExpanded && (
-                    <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} union={union} onOpenUnion={() => setUnionOpen(true)}
+                  {isExpanded && menu.id === 'matrix' && (
+                    <SidebarMatrixConfig builder={builder} mapping={mapping} union={union} mappedRoles={mappedRoles}
+                      onOpenMapping={() => setMappingOpen(true)} onOpenUnion={() => setUnionOpen(true)} onOpenIndicators={() => setIndicatorsOpen(true)} />
+                  )}
+                  {isExpanded && menu.id !== 'matrix' && (
+                    <SidebarChartConfig builder={builder} chart={CHART_OF_MENU[menu.id]} mapping={mapping} union={union} mappedRoles={mappedRoles}
+                      firstNote={firstNote} onGo={goToChart} onOpenMapping={() => setMappingOpen(true)} onOpenUnion={() => setUnionOpen(true)}
                       indicatorCount={indicators.length} onOpenIndicators={() => setIndicatorsOpen(true)} />
                   )}
                 </div>
@@ -523,10 +607,14 @@ export function DashboardView({
 
       {/* Área Principal */}
       <div className="flex-1 bg-[#edf5fb] p-6 sm:p-8 overflow-y-auto">
-        <div className={mode === 'chart' ? 'max-w-[1500px] mx-auto' : 'max-w-6xl mx-auto'}>
+        <div className={mode === 'chart' || mode === 'diabetes' ? 'max-w-[1500px] mx-auto' : 'max-w-6xl mx-auto'}>
           {/* v3 · Gráfica Pastel / Barras / Tendencia: gráfico a todo el ancho */}
-          {mode === 'chart' && activeChartMenu && (
-            <ChartView builder={builder} onToast={notify}
+          {mode === 'chart' && activeChartMenu === 'matrix' && (
+            <MatrixView fileId={fileId} builder={builder} mapping={mapping} indicators={indicators} mappedRoles={mappedRoles}
+              onOpenMapping={() => setMappingOpen(true)} onToast={notify} />
+          )}
+          {mode === 'chart' && activeChartMenu && activeChartMenu !== 'matrix' && (
+            <ChartView fileId={fileId} builder={builder} mapping={mapping} indicators={indicators} onToast={notify}
               menuLabel={(CHART_MENUS.find((m) => m.id === activeChartMenu) || {}).label || ''} />
           )}
           {/* v3 · paneles nuevos */}
@@ -534,12 +622,22 @@ export function DashboardView({
             <BoardPanel board={builder.board} onRemove={builder.unpin} onToast={notify} onEdit={editSaved}
               saved={savedBoard} />
           )}
+          {mode === 'diabetes' && (
+            <DiabetesView fileId={fileId} fileName={fileInfo.name} groups={builder.groups} mapping={mapping} mapped={hasGlucose(mapping)}
+              indicators={indicators} union={union.applied} currentSheet={builder.config?.sheet_name}
+              loadingText={joins && !joined && !union.error ? 'Juntando las hojas…' : ''} problem={indicatorInfo.error || ''}
+              onOpenMapping={() => setMappingOpen(true)} onOpenChart={openBars} onToast={notify} />
+          )}
           {indicatorsOpen && (
             <IndicatorsDialog
               indicators={indicators} onChange={onIndicatorsChange} status={indicatorInfo.status} error={indicatorInfo.error}
               columns={builder.columns} sheetLabel={isUnion(builder.config) ? 'las hojas unidas' : `la hoja «${builder.config?.sheet_name || ''}»`}
               sheetKey={isUnion(builder.config) ? '' : builder.config?.sheet_name || ''}
               unsaved={unsavedIndicators} onClose={() => setIndicatorsOpen(false)} />
+          )}
+          {mappingOpen && (
+            <MappingDialog groups={mappingGroups} mapping={mapping} learned={learnedTitles}
+              onApply={confirmMapping} onClose={() => setMappingOpen(false)} />
           )}
           {unionOpen && (
             <UnionDialog union={union} onClose={() => setUnionOpen(false)}

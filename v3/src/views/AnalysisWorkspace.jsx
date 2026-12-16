@@ -3,9 +3,13 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { useWizardController } from '../controllers/useWizardController';
 import { useColumnSelection } from '../controllers/useColumnSelection';
 import { useHiddenColumns } from '../controllers/useHiddenColumns';
-import { closeSession, fetchHiddenColumns, fetchSessionSummary } from '../services/excelApi';
+import { closeSession, fetchDerived, fetchHiddenColumns, fetchSessionSummary } from '../services/excelApi';
 import { enabledColumns } from '../controllers/hiddenColumns';
 import { usesProtectedName } from '../controllers/indicators';
+import {
+  activeMapping, mergeHealthIndicators, readLearned, rememberTitles, savableMapping, sanitizeMapping,
+} from '../controllers/columnMapping';
+import { FASTING_COLUMN } from '../config/healthRanges';
 import { browserStorage, columnsToSelect, countUnavailable, writeSaved } from '../controllers/savedBoards';
 import { SavedBoardNotice } from './SavedBoardNotice';
 import { UploadView } from './UploadView';
@@ -41,6 +45,9 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
   const [savedCharts, setSavedCharts] = useState(() => initialSaved?.charts || []);
   // v6 · indicadores definidos por el usuario en este análisis (solo su regla)
   const [indicators, setIndicators] = useState(() => initialSaved?.indicators || []);
+  // v7 · qué columna es la edad, la presión, la glicemia… en cada hoja (solo títulos)
+  const [mapping, setMapping] = useState(() => initialSaved?.mapping || {});
+  const [learned, setLearned] = useState(() => readLearned(browserStorage()));
   // Archivo y columnas del tablero: los del último Dashboard de este análisis
   const [savedFile, setSavedFile] = useState(() => ({
     fileId: initialSaved?.fileId || '',
@@ -76,15 +83,56 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
     const names = new Set([...protectedIds].map((cid) => cid.slice(cid.indexOf('::') + 2)));
     return indicators.filter((d) => !usesProtectedName(d, indicators, names));
   }, [indicators, protectedIds]);
+  // Hojas en uso con todas sus columnas visibles (elegidas o no): de ahí se elige al mapear
+  const { selectedColumns, availableColumns, sheetOrder, sheetMetaByName, syncMapped } = columnSelection;
+  const mappingGroups = useMemo(() => {
+    const used = new Set(selectedColumns.map((c) => c.sheet));
+    return sheetOrder.filter((s) => used.has(s)).map((sheet) => ({
+      sheet,
+      summary: !!sheetMetaByName[sheet]?.is_possible_summary_sheet,
+      columns: [...selectedColumns, ...availableColumns].filter((c) => c.sheet === sheet),
+    }));
+  }, [selectedColumns, availableColumns, sheetOrder, sheetMetaByName]);
+  // solo vale lo que existe en el archivo cargado (los Excel pueden variar)
+  const currentMapping = useMemo(() => activeMapping(mapping, mappingGroups), [mapping, mappingGroups]);
+
+  // Calcula «Estado de ayuno» en las hojas con la última comida mapeada y deja elegidas las columnas
+  const syncDerived = async (next, ids) => {
+    const items = Object.entries(next).filter(([, row]) => row.comida)
+      .map(([sheet, row]) => ({ sheet_name: sheet, column: row.comida, kind: 'fasting' }));
+    const had = [...selectedColumns, ...availableColumns].some((c) => c.name === FASTING_COLUMN);
+    const derived = items.length > 0 || had ? (await fetchDerived(wizard.fileId, items)).sheets : [];
+    syncMapped(ids, derived.flatMap((s) => s.columns), FASTING_COLUMN);
+  };
+  const applyMapping = async (wanted) => {
+    const next = sanitizeMapping(wanted);
+    await syncDerived(next, Object.entries(next).flatMap(([sheet, row]) => Object.entries(row)
+      .filter(([role]) => role !== 'comida').map(([, title]) => `${sheet}::${title}`)));
+    setMapping(next);
+    setIndicators((prev) => mergeHealthIndicators(prev, next, mappingGroups));
+    setLearned(rememberTitles(browserStorage(), savableMapping(next, protectedIds)));
+  };
+
+  // Al volver a subir un archivo ya mapeado, el servidor todavía no tiene «Estado de ayuno»
+  const derivedFor = useRef(null);
+  useEffect(() => {
+    if (wizard.currentStep !== 4 || !wizard.fileId || derivedFor.current === wizard.fileId) return;
+    derivedFor.current = wizard.fileId;
+    const pending = Object.entries(currentMapping).some(([sheet, row]) => row.comida
+      && !mappingGroups.find((g) => g.sheet === sheet).columns.some((c) => c.name === FASTING_COLUMN));
+    if (pending) syncDerived(currentMapping, []).catch(() => undefined);
+  }, [wizard.currentStep, wizard.fileId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const savedMapping = useMemo(() => savableMapping(mapping, protectedIds), [mapping, protectedIds]);
   useEffect(() => {
     writeSaved(
       browserStorage(),
       id,
-      savedCharts.length > 0 || savableIndicators.length > 0
-        ? { name: customName, ...savedFile, charts: savedCharts, indicators: savableIndicators }
+      savedCharts.length > 0 || savableIndicators.length > 0 || Object.keys(savedMapping).length > 0
+        ? { name: customName, ...savedFile, charts: savedCharts, indicators: savableIndicators, mapping: savedMapping }
         : null
     );
-  }, [id, customName, savedCharts, savedFile, savableIndicators]);
+  }, [id, customName, savedCharts, savedFile, savableIndicators, savedMapping]);
 
   // Al abrir la app: si la sesión del archivo sigue viva, el análisis se retoma
   // en el Dashboard sin volver a subir nada. Si expiró, se queda en el Paso 1.
@@ -252,6 +300,10 @@ export function AnalysisWorkspace({ id, expired = false, customName = '', initia
           savedCharts={savedCharts}
           onSavedChartsChange={setSavedCharts}
           protectedIds={protectedIds}
+          mapping={currentMapping}
+          mappingGroups={mappingGroups}
+          learnedTitles={learned}
+          onApplyMapping={applyMapping}
           indicators={indicators}
           onIndicatorsChange={setIndicators}
           unsavedIndicators={indicators.length - savableIndicators.length}

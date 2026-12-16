@@ -182,6 +182,15 @@ export function fetchUnion(fileId, sheets, variables = [], signal) {
 }
 
 /**
+ * v7 · Calcula «Estado de ayuno» con las columnas de última comida que mapeó el usuario.
+ * items: [{ sheet_name, column, kind: 'fasting' }]; las hojas que no vienen se quedan sin esa columna.
+ * Responde { sheets: [{ sheet_name, columns }] }.
+ */
+export function fetchDerived(fileId, items, signal) {
+  return postJson('/api/excel/derive', { file_id: fileId, items }, fileId, signal);
+}
+
+/**
  * Fuentes de una comparación. sources: [{ id, file_id, sheets: [{ sheet_name, columns }] }]
  * Responde { sources: [{ id, active, sheets }], repeated: [{ a: { source, sheet }, b: {...}, overlap_pct }] }
  */

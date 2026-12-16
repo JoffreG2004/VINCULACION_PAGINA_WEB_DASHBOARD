@@ -57,7 +57,7 @@ def sheet_columns(sheet, wanted=None, indicators=None) -> dict[str, dict]:
         non_numeric = {
             c: int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0) for c in cols
         }
-        extra, _ = build_indicators(cols, indicators, non_numeric)
+        extra, _ = build_indicators(cols, indicators, non_numeric, sheet.sheet_name)
         cols = {**cols, **extra}
     return cols
 

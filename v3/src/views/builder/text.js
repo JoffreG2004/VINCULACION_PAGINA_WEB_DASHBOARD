@@ -21,6 +21,13 @@ export function suppressedNote(count) {
     : `${count} grupos tienen menos de 3 registros y se ocultaron por privacidad («<3»). Pasa más con hojas pequeñas: prueba a unir hojas o agrupar por otra columna.`;
 }
 
+/** v7 · valores que no pueden ser (por ejemplo, glicemia 0): no entran, para no torcer promedios ni escalas. */
+export function impossibleNote(count) {
+  return count === 1
+    ? '1 registro tiene un valor imposible en estas columnas (error de digitación): no entra en los cálculos ni estira la escala.'
+    : `${count} registros tienen un valor imposible en estas columnas (error de digitación): no entran en los cálculos ni estiran la escala.`;
+}
+
 /** Valores que no son números dentro de la columna medida. */
 export function nonNumericNote(count, measure = '') {
   const where = measure ? ` (${measure})` : '';

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchQuery } from '../services/excelApi';
-import { lowerName as lower1 } from '../views/builder/text';
+import { lowerName as lower1, niceName } from '../views/builder/text';
 import { missingColumns } from './hiddenColumns';
 import { chartSubtitle, isUnion } from './columnMatching';
 import { neededIndicators } from './indicators';
-import { canAddFilter, orderedRange } from './filters';
+import { MAX_FILTERS, canAddFilter, orderedRange } from './filters';
+import { limitsFor, settle, unitOf } from './chartRules';
 
 /**
  * v3 · Controlador del constructor de gráficos tipo Power BI.
@@ -111,11 +112,18 @@ export function autoTitle(cfg, colsByName) {
   if (!x) return 'Gráfico';
   const s = colsByName[cfg.series];
   const y = colsByName[cfg.y];
+  // v7 · dentro de cada grupo: «Sexo dentro de cada edad»
+  if (s && cfg.chart !== 'donut' && cfg.chart !== 'heatmap' && cfg.share) {
+    const [part, whole] = cfg.share === 'row' ? [s, x] : [x, s];
+    return `${niceName(part.name)} dentro de cada ${lower1(whole.name)} (%)`;
+  }
   const measure = cfg.pct
     ? 'Porcentaje de registros'
     : cfg.y === 'count'
       ? 'Cantidad de registros'
       : `${AGG_LABELS[cfg.agg]} de ${lower1(y ? y.name : '')}`;
+  // v7 · la matriz de conteos se lee «Edad según presión diastólica»
+  if (cfg.chart === 'heatmap' && s && cfg.y === 'count') return `${niceName(x.name)} según ${lower1(s.name)}`;
   let t = `${measure} por ${lower1(x.name)}`;
   if (s && cfg.chart !== 'donut') t += ` y ${lower1(s.name)}`;
   if (cfg.top) t = `Top ${cfg.top} · ${t}`;
@@ -132,6 +140,7 @@ export function toPayload(fileId, cfg) {
     sheet_name: cfg.sheet_name,
     ...union,
     ...(cfg.indicators?.length ? { indicators: cfg.indicators } : {}), // v6 · indicadores que usa el gráfico
+    ...(cfg.limits && Object.keys(cfg.limits).length ? { limits: cfg.limits } : {}), // v7 · valores posibles
     chart: cfg.chart,
     x: cfg.x,
     y: cfg.y || 'count',
@@ -151,6 +160,7 @@ export function toPayload(fileId, cfg) {
 }
 
 const NO_INDICATORS = [];
+const NO_MAPPING = {};
 
 /**
  * unionGroup / unionDefinition (v6, opcionales): la «hoja» que resulta de unir
@@ -158,7 +168,7 @@ const NO_INDICATORS = [];
  */
 export function useChartBuilder({
   fileId, groupedSelected, unionGroup = null, unionDefinition = null,
-  indicators = NO_INDICATORS, indicatorColumns = null,
+  indicators = NO_INDICATORS, indicatorColumns = null, mapping = NO_MAPPING,
 }) {
   // v6 · cada hoja (y la unión) ofrece además los indicadores que puede calcular
   const groups = useMemo(
@@ -174,11 +184,18 @@ export function useChartBuilder({
   // El gráfico de hojas unidas lleva consigo cómo se unieron
   const config = useMemo(() => {
     if (!rawConfig) return rawConfig;
-    const base = isUnion(rawConfig) && unionDefinition ? { ...rawConfig, union: unionDefinition } : rawConfig;
+    const own = groups.find((g) => g.sheet === rawConfig.sheet_name)?.columns || [];
+    const base = {
+      ...rawConfig,
+      ...(isUnion(rawConfig) && unionDefinition ? { union: unionDefinition } : {}),
+      // v7 · con las columnas mapeadas se sabe qué valores son posibles y en qué unidad están
+      limits: limitsFor(rawConfig.sheet_name, mapping, own),
+      units: { x: unitOf(rawConfig.x, rawConfig.sheet_name, mapping), y: rawConfig.y === 'count' ? '' : unitOf(rawConfig.y, rawConfig.sheet_name, mapping) },
+    };
     // el gráfico lleva consigo la definición de los indicadores que usa
     const needed = neededIndicators(indicators, missingColumns(base, []));
     return needed.length ? { ...base, indicators: needed } : (base.indicators ? { ...base, indicators: undefined } : base);
-  }, [rawConfig, unionDefinition, indicators]);
+  }, [rawConfig, unionDefinition, indicators, groups, mapping]);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -223,12 +240,11 @@ export function useChartBuilder({
         next.ideaTitle = false;
         next.titleEdited = false;
       }
-      if (next.series && next.series === next.x) next.series = '';
-      // el porcentaje solo tiene sentido con conteos o sumas
-      if (next.y !== 'count' && next.agg !== 'sum') next.pct = false;
-      return next;
+      // v7 · nunca queda una combinación sin sentido (ver chartRules.js)
+      const own = groups.find((g) => g.sheet === next.sheet_name)?.columns;
+      return own?.length ? { ...next, ...settle(next, next.chart, own, { sheet: next.sheet_name, mapping }).patch } : next;
     });
-  }, []);
+  }, [groups, mapping]);
 
   const setSheet = useCallback(
     (sheet) => {
@@ -269,6 +285,25 @@ export function useChartBuilder({
     setConfig((prev) => ({ ...prev, filters: prev.filters.filter((f) => f.id !== id) }));
   }, []);
 
+  // v7 · marcar o quitar un valor como filtro (tocar una barra de los rangos de salud)
+  const toggleValue = useCallback((col, value) => {
+    setConfig((prev) => {
+      const own = prev.filters.find((f) => f.col === col && f.op === 'in');
+      const rest = prev.filters.filter((f) => f !== own);
+      if (own?.values.length === 1 && own.values[0] === value) return { ...prev, filters: rest };
+      if (!canAddFilter(rest)) return prev;
+      return { ...prev, filters: [...rest, { id: filterSeq++, col, op: 'in', values: [value], value: '', value2: '' }] };
+    });
+  }, []);
+
+  // v7 · ver solo un grupo del gráfico: agrega los filtros que lo reproducen
+  const addFilters = useCallback((list) => {
+    setConfig((prev) => {
+      if (prev.filters.length + list.length > MAX_FILTERS) return prev;
+      return { ...prev, filters: [...prev.filters, ...list.map((f) => ({ ...f, id: filterSeq++ }))] };
+    });
+  }, []);
+
   // Quitar todos los filtros de una vez
   const clearFilters = useCallback(() => {
     setConfig((prev) => (prev.filters.length ? { ...prev, filters: [] } : prev));
@@ -277,13 +312,18 @@ export function useChartBuilder({
   const loadConfig = useCallback(
     (cfg) => {
       const base = defaultConfig(groups);
-      setConfig({
+      const next = {
         ...base,
         ...cfg,
         filters: (cfg.filters || []).map((f) => ({ values: [], value: '', value2: '', ...f, id: filterSeq++ })),
-      });
+      };
+      const own = groups.find((g) => g.sheet === next.sheet_name)?.columns;
+      // un título que se generó solo se sigue generando al cambiar los campos; solo se respeta el que escribió el usuario
+      if (next.titleEdited && own && next.title === autoTitle(next, Object.fromEntries(own.map((c) => [c.name, c])))) next.titleEdited = false;
+      const complete = own?.some((c) => c.name === next.x) && (!next.series || own.some((c) => c.name === next.series));
+      setConfig(complete ? { ...next, ...settle(next, next.chart, own, { sheet: next.sheet_name, mapping }).patch } : next);
     },
-    [groups]
+    [groups, mapping]
   );
 
   // Consulta con espera corta (debounce) y cancelación de la anterior
@@ -292,7 +332,7 @@ export function useChartBuilder({
     if (!config || !fileId) return undefined;
     if (config.chart === 'heatmap' && !config.series) {
       setResult(null);
-      setError('El mapa de calor cruza dos columnas: elige una en «Dividir por».');
+      setError('Falta un campo: pon uno en «Columnas» para cruzarlo con el de «Filas».');
       return undefined;
     }
     const t = setTimeout(async () => {
@@ -329,7 +369,7 @@ export function useChartBuilder({
   const clearBoard = useCallback(() => setBoard([]), []);
 
   return {
-    groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter, clearFilters,
+    groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter, clearFilters, toggleValue, addFilters,
     loadConfig, result, loading, error, title, subtitle, board, pin, unpin, restoreBoard, clearBoard,
     seriesOrder, labelOrder, notice,
   };

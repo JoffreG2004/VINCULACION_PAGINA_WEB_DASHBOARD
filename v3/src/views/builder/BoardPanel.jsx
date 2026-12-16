@@ -26,7 +26,7 @@ function BoardCard({ item, unsaved, onEdit, onRemove, onToast }) {
       </header>
       <div className="mt-3">
         <SeriesLegend result={r} chart={item.config.chart} seriesOrder={item.seriesOrder} />
-        <BuilderChart result={r} chart={item.config.chart} animate={false} seriesOrder={item.seriesOrder} labelOrder={item.labelOrder} />
+        <BuilderChart result={r} chart={item.config.chart} share={item.config.share} units={item.config.units} animate={false} seriesOrder={item.seriesOrder} labelOrder={item.labelOrder} />
       </div>
       <p className="text-xs text-[#56748d] mt-2">{notes.join(' · ')}</p>
       {unsaved && (

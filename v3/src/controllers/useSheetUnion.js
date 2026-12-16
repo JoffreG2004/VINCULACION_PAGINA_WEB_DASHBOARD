@@ -14,7 +14,7 @@ const NO_SHEETS = [];
  *
  * Nada se guarda: vive mientras dure el análisis.
  */
-export function useSheetUnion({ fileId, groupedSelected }) {
+export function useSheetUnion({ fileId, groupedSelected, mapped = NO_SHEETS }) {
   // Hojas con columnas elegidas: lo que se le pide al servidor
   const selection = useMemo(
     () => (groupedSelected || []).map((g) => ({ sheet_name: g.sheet, columns: g.columns.map((c) => c.name) })),
@@ -24,7 +24,15 @@ export function useSheetUnion({ fileId, groupedSelected }) {
 
   const [info, setInfo] = useState({ key: '', sheets: NO_SHEETS });
   const [chosenByUser, setChosenByUser] = useState(null); // null: las hojas por defecto
-  const [manual, setManual] = useState([]);
+  const [ownManual, setManual] = useState([]);
+  // v7 · las columnas mapeadas van primero, con su nombre común; lo hecho a mano no puede repetirlas
+  const manual = useMemo(() => {
+    if (mapped.length === 0) return ownManual;
+    const names = new Set(mapped.map((m) => m.name));
+    const used = new Set(mapped.flatMap((m) => Object.entries(m.columns).map((e) => JSON.stringify(e))));
+    return [...mapped, ...ownManual.filter((m) => !names.has(m.name)
+      && !Object.entries(m.columns).some((e) => used.has(JSON.stringify(e))))];
+  }, [mapped, ownManual]);
   const [union, setUnion] = useState({ key: '', columns: [], problems: [], rows: 0, definition: null });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,7 +42,7 @@ export function useSheetUnion({ fileId, groupedSelected }) {
     const ctrl = new AbortController();
     fetchUnion(fileId, selection, [], ctrl.signal)
       .then((r) => setInfo({ key: selectionKey, sheets: r.sheets }))
-      .catch(() => undefined);
+      .catch(() => { if (!ctrl.signal.aborted) setInfo((prev) => ({ ...prev, key: selectionKey })); });
     return () => ctrl.abort();
   }, [fileId, selectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -104,6 +112,8 @@ export function useSheetUnion({ fileId, groupedSelected }) {
 
   return {
     available: sheets.length >= 2,
+    // v7 · ¿ya se conocen las hojas con las columnas elegidas ahora?
+    upToDate: selection.length < 2 || info.key === selectionKey,
     sheets,
     chosen,
     match,

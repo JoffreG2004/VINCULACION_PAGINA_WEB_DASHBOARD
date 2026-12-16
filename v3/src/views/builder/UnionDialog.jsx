@@ -55,6 +55,7 @@ function VariablesSection({ union }) {
   const { variables } = union.match;
   const total = union.chosen.length;
   const bad = new Set(union.problems.map((p) => p.name));
+  const mapped = new Set(union.manual.filter((m) => m.mapped).map((m) => m.name));
   return (
     <section className={SECTION} aria-labelledby="union-columnas">
       <h3 id="union-columnas" className={H3}>2. Columnas que se unen ({variables.filter((v) => !bad.has(v.name)).length})</h3>
@@ -79,7 +80,8 @@ function VariablesSection({ union }) {
                     <span className="block text-[11.5px] text-[#56748d] break-words">Sin dato en: {missing.join(', ')}</span>
                   )}
                 </span>
-                {v.origin === 'manual' && (
+                {mapped.has(v.name) && <span className="shrink-0 text-[11.5px] text-[#56748d]">Mapeada</span>}
+                {v.origin === 'manual' && !mapped.has(v.name) && (
                   <button type="button" className={`${GHOST} shrink-0`} onClick={() => union.removeManual(v.name)}>Separar</button>
                 )}
               </li>

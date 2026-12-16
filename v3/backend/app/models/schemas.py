@@ -195,11 +195,24 @@ class IndicatorBy(BaseModel):
     cases: list[IndicatorCase] = Field(default_factory=list, max_length=10)
 
 
+class IndicatorPart(BaseModel):
+    """v7 · Una columna numérica de un indicador por rangos, con sus propios cortes."""
+    source: str = Field(max_length=200)
+    cuts: list[float] = Field(default_factory=list, max_length=8)
+    # fuera de estos límites el valor es imposible: se trata como «sin dato»
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+
 class IndicatorDef(BaseModel):
     """La regla completa la define el usuario; el servidor no trae medidas propias."""
     id: str = Field(default="", max_length=40)
     name: str = Field(max_length=120)
-    type: Literal["threshold", "combine", "ratio"]
+    type: Literal["threshold", "combine", "ratio", "grade"]
+    # v7 · mapeo: { nombre común: { hoja: título real de la columna } }
+    aliases: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=12)
+    # grade
+    parts: list[IndicatorPart] = Field(default_factory=list, max_length=3)
     # threshold
     source: str = Field(default="", max_length=200)
     cuts: list[float] = Field(default_factory=list, max_length=8)
@@ -255,6 +268,18 @@ class CompareSourceSheets(BaseModel):
     indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)
 
 
+class DeriveItem(BaseModel):
+    """v7 · Columna de texto que el usuario mapeó y de la que se calcula otra."""
+    sheet_name: str = Field(max_length=200)
+    column: str = Field(max_length=200)
+    kind: Literal["fasting"]
+
+
+class DeriveRequest(BaseModel):
+    file_id: str = Field(max_length=64)
+    items: list[DeriveItem] = Field(default_factory=list, max_length=120)
+
+
 class CompareSourcesRequest(BaseModel):
     sources: list[CompareSourceSheets] = Field(default_factory=list, max_length=6)
 
@@ -294,3 +319,5 @@ class QueryRequest(BaseModel):
     variables: list[UnionVariable] = Field(default_factory=list, max_length=400)
     # v6: indicadores definidos por el usuario; se pueden usar como cualquier columna
     indicators: list[IndicatorDef] = Field(default_factory=list, max_length=30)
+    # v7: valores posibles de las columnas mapeadas {columna: [mínimo, máximo]}; lo demás queda sin dato
+    limits: dict[str, tuple[float, float]] = Field(default_factory=dict, max_length=40)

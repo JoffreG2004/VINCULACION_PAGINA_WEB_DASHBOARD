@@ -110,6 +110,7 @@ AGGS = {"count": "Cantidad de registros", "mean": "Promedio", "sum": "Suma",
         "median": "Mediana", "min": "Mínimo", "max": "Máximo"}
 ORDERS = {"desc", "asc", "natural"}
 MAX_SERIES = 8
+MAX_MATRIX_COLS = 16   # v7 · la matriz admite más columnas que una leyenda de colores
 MAX_X = 40
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -144,6 +145,47 @@ def _group(col: dict, idx) -> tuple[pd.Series, list[str], bool]:
         return assign_bins(data, bins), [b[2] for b in bins], True
     lab, order, _ = date_bins(data)
     return lab, order, True
+
+
+def _bounds(col: dict, idx, labels: list[str]) -> list[dict | None] | None:
+    """v7 · Límites de cada rango de una columna numérica o de fechas, para poder
+    filtrar por la celda elegida en la matriz. None si la columna es de categorías."""
+    if col["kind"] == "num":
+        edge = lambda v: None if math.isinf(v) else v
+        found = {lab: {"from": edge(a), "to": edge(b)} for a, b, lab in num_bins(col["name"], col["data"].dropna())}
+    elif col["kind"] == "date":
+        data = col["data"].loc[idx]
+        lab, _, step = date_bins(data)
+        found = {}
+        for text, value in zip(lab, data):
+            if text is not None and text not in found and not pd.isna(value):
+                per = value.to_period("Y" if step == "anual" else "M")
+                found[text] = {"from": per.start_time.date().isoformat(), "to": per.end_time.date().isoformat()}
+    else:
+        return None
+    return [found.get(v) for v in labels]
+
+
+def apply_limits(cols: dict, limits) -> dict:
+    """v7 · Un valor imposible (glicemia 0, sistólica 11) es un error de digitación:
+    queda sin dato para que no estire la escala ni cambie los promedios.
+    limits: {columna: [mínimo, máximo]}, de las columnas que mapeó el usuario."""
+    out = dict(cols)
+    for name, pair in (limits or {}).items():
+        col = cols.get(str(name))
+        if col is None or col["kind"] != "num" or not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        lo, hi = _to_float(pair[0]), _to_float(pair[1])
+        bad = pd.Series(False, index=col["data"].index)
+        if lo is not None:
+            bad |= (col["data"] < lo).fillna(False)
+        if hi is not None:
+            bad |= (col["data"] > hi).fillna(False)
+        if bad.any():
+            # una columna puede pasar dos veces (antes y después de los indicadores)
+            before = col.get("impossible")
+            out[name] = {**col, "data": col["data"].where(~bad), "impossible": bad if before is None else (before | bad)}
+    return out
 
 
 def _filter_mask(cols: dict, filters) -> pd.Series:
@@ -261,13 +303,16 @@ def run_query(sheets: list[dict], q: dict) -> dict:
     series_names = [None]
     if s is not None:
         sc = d["s"].value_counts()
-        if len(sc) > MAX_SERIES:
-            keep = set(sc.index[: MAX_SERIES - 1])
+        max_series = MAX_MATRIX_COLS if chart == "heatmap" else MAX_SERIES
+        if len(sc) > max_series:
+            keep = set(sc.index[: max_series - 1])
             d["s"] = d["s"].where(d["s"].isin(keep), "Otros")
             sc = d["s"].value_counts()
         present = set(sc.index)
         if s_natural:
             series_names = [v for v in sorder if v in present]
+            if "Otros" in present and "Otros" not in series_names:
+                series_names.append("Otros")
         else:
             series_names = [v for v in sc.index if v != "Otros"] + (["Otros"] if "Otros" in present else [])
 
@@ -305,7 +350,6 @@ def run_query(sheets: list[dict], q: dict) -> dict:
     suppressed = 0
     visible = 0
     out_series = []
-    with_flags = bool(q.get("_flags"))   # v6: distinguir «<3» (oculto) de «n/d» (sin dato)
     for sname in series_names:
         values = []
         flags = []
@@ -329,7 +373,7 @@ def run_query(sheets: list[dict], q: dict) -> dict:
             values.append(_num(v, 2))
         out_series.append({"name": clean_text(sname, 40) if sname is not None else
                            (AGGS[agg] if agg == "count" else f"{AGGS[agg]} de {ycol['name']}"),
-                           "values": values, **({"flags": flags} if with_flags else {})})
+                           "values": values, "flags": flags})   # '' · 's': oculto por tener menos de 3 · 'nd': sin dato
 
     # v6 · si todos los grupos son muy pequeños no queda nada que dibujar: se explica por qué
     nothing_to_show = {}
@@ -348,6 +392,14 @@ def run_query(sheets: list[dict], q: dict) -> dict:
     if non_numeric > 0:
         nothing_to_show["y_non_numeric"] = non_numeric
 
+    # v7 · valores imposibles de las columnas de este gráfico, dentro de lo filtrado
+    wrong = pd.Series(False, index=idx)
+    for used in (x, s, ycol):
+        if used is not None and used.get("impossible") is not None:
+            wrong |= used["impossible"].loc[idx]
+    if wrong.any():
+        nothing_to_show["impossible"] = int(wrong.sum())
+
     return {
         **nothing_to_show,
         "ok": True, "chart": chart, "labels": [clean_text(v, 40) for v in present_x],
@@ -357,6 +409,8 @@ def run_query(sheets: list[dict], q: dict) -> dict:
                     AGGS["count"] if agg == "count" else f"{AGGS[agg]} de {ycol['name']}"),
         "x_label": x["name"], "series_label": s["name"] if s is not None else None,
         "unit": "%" if pct else "",
+        "x_bounds": _bounds(x, idx, present_x),
+        "series_bounds": _bounds(s, idx, series_names) if s is not None else None,
     }
 
 
@@ -405,18 +459,20 @@ def query_session(session, q: dict) -> dict:
     if not cols:
         raise QueryError("La hoja no tiene columnas graficables.")
     non_numeric = _non_numeric_counts(sheet, cols)
-    cols, non_numeric = _with_indicators(cols, non_numeric, q.get("indicators"))
+    cols, non_numeric = _with_indicators(apply_limits(cols, q.get("limits")), non_numeric, q.get("indicators"), sheet.sheet_name)
+    cols = apply_limits(cols, q.get("limits"))   # también a los calculados (IMC)
     store = [{"name": sheet.sheet_name, "rows": len(sheet.raw_rows), "cols": cols, "non_numeric": non_numeric}]
     return run_query(store, {**q, "sheet": 0})
 
 
-def _with_indicators(cols: dict, non_numeric: dict[str, int], definitions) -> tuple[dict, dict[str, int]]:
+def _with_indicators(cols: dict, non_numeric: dict[str, int], definitions,
+                     sheet: str | None = None) -> tuple[dict, dict[str, int]]:
     """v6 · Suma a las columnas los indicadores definidos por el usuario que se pueden calcular aquí."""
     if not definitions:
         return cols, non_numeric
     from app.services.indicators import build_indicators
 
-    extra, _ = build_indicators(cols, definitions, non_numeric)
+    extra, _ = build_indicators(cols, definitions, non_numeric, sheet)
     return {**cols, **extra}, {**non_numeric, **{name: col["non_numeric"] for name, col in extra.items()}}
 
 
@@ -434,7 +490,8 @@ def query_union(session, q: dict) -> dict:
 
     union = build_union(session, q.get("sheets") or [], q.get("variables") or [])
     cols, non_numeric = _with_indicators(
-        union["cols"], {m["name"]: m["non_numeric"] for m in union["meta"]}, q.get("indicators"))
+        apply_limits(union["cols"], q.get("limits")), {m["name"]: m["non_numeric"] for m in union["meta"]}, q.get("indicators"))
+    cols = apply_limits(cols, q.get("limits"))
     store = [{"name": "Hojas unidas", "rows": union["rows"], "cols": cols, "non_numeric": non_numeric}]
     result = run_query(store, {**q, "sheet": 0})
     result["sheets"] = union["sheets"]

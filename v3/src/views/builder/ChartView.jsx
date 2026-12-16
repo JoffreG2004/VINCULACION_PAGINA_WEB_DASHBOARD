@@ -1,10 +1,15 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Download, Plus, Loader2, Info, Table2, BarChart3 } from 'lucide-react';
 import { BuilderChart, SeriesLegend } from './BuilderChart';
 import { ActiveFilters } from './ActiveFilters';
 import { exportChartPng } from './exportPng';
 import { fmtNum } from './palette';
-import { nonNumericNote, suppressedNote } from './text';
+import { impossibleNote, nonNumericNote, suppressedNote } from './text';
+import { GroupDetail } from './GroupDetail';
+import { ComparePanels, ComparePicker } from './ComparePanels';
+import { toPayload } from '../../controllers/useChartBuilder';
+import { cellFilters, comparable } from '../../controllers/matrix';
+import { MAX_SLICES, tautology } from '../../controllers/chartRules';
 import { ruleText } from '../../controllers/indicators';
 import { missingColumns } from '../../controllers/hiddenColumns';
 
@@ -46,11 +51,35 @@ function summarize(r) {
   return { fv, additive, maxV, maxI, minV, minI, sum, share };
 }
 
-export function ChartView({ builder, menuLabel, onToast }) {
+export function ChartView({ builder, menuLabel, onToast, fileId, mapping, indicators }) {
   const { result: r, loading, error, title, subtitle, pin, config, seriesOrder, labelOrder } = builder;
   const [asTable, setAsTable] = useState(false);
   const ref = useRef(null);
+  const pickId = useId();
   const k = summarize(r);
+  const [picked, setPicked] = useState(null); // { key, i, j } del grupo elegido
+  const [compareBy, setCompareBy] = useState('');
+  const key = config ? JSON.stringify(toPayload(fileId, config)) : '';
+  const by = config && comparable(builder).some((c) => c.name === compareBy) ? compareBy : '';
+  const wanted = config?.chart === 'donut' ? '' : config?.series || '';
+  // el resultado corresponde a lo pedido ahora, no al gráfico anterior
+  const fresh = !error && !loading && !!r?.labels?.length && !r.all_suppressed && r.chart === config?.chart
+    && r.x_label === config.x && (r.series_label || '') === wanted;
+  const cell = fresh && picked?.key === key ? picked : null;
+  const share = config?.share || '';
+  const filtersOf = (i, j) => cellFilters(r, i, j, builder.colsByName);
+  const choose = (i, j) => {
+    if (!fresh) return;
+    if (!filtersOf(i, j)) {
+      onToast('«Otros» junta varios grupos: elige uno solo para ver quiénes son.');
+      return;
+    }
+    setPicked(cell && cell.i === i && cell.j === j ? null : { key, i, j });
+  };
+  // la misma elección en una lista, para quien usa teclado o un celular
+  const choices = fresh ? r.labels.flatMap((l, i) => r.series.map((s, j) => ({ i, j, v: s.values[i], text: r.series_label ? `${l} · ${s.name}` : l })))
+    .filter((c) => c.v !== null && c.v !== 0 && filtersOf(c.i, c.j)) : [];
+  const warning = config ? tautology(config, indicators) : '';
   // v6 · indicadores que usa este gráfico: siempre se muestra el corte que aplican
   const usedNames = new Set(missingColumns(config, []));
   const usedIndicators = (config?.indicators || []).filter((d) => usedNames.has(d.name));
@@ -105,7 +134,22 @@ export function ChartView({ builder, menuLabel, onToast }) {
         </p>
       )}
 
-      <div ref={ref} aria-busy={loading} className="mt-5 bg-white rounded-2xl border border-[#c9dceb] p-6 shadow-sm relative min-w-0">
+      <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
+        {choices.length > 0 && (
+          <label htmlFor={pickId} className="text-[13px] font-semibold text-[#10263c] inline-flex items-center gap-2">
+            Ver quiénes son
+            <select id={pickId} value={cell ? `${cell.i}-${cell.j}` : ''}
+              onChange={(e) => { const [i, j] = e.target.value.split('-').map(Number); setPicked(e.target.value ? { key, i, j } : null); }}
+              className="h-9 px-2.5 rounded-lg border border-[#c9dceb] bg-white text-[13px] font-normal text-[#10263c] focus:outline-none focus:border-[#1d5b90] max-w-[240px]">
+              <option value="">(Toca el gráfico o elige)</option>
+              {choices.map((c) => <option key={`${c.i}-${c.j}`} value={`${c.i}-${c.j}`}>{c.text}</option>)}
+            </select>
+          </label>
+        )}
+        {config && <ComparePicker builder={builder} value={by} onChange={setCompareBy} />}
+      </div>
+
+      <div ref={ref} aria-busy={loading} className="mt-3 bg-white rounded-2xl border border-[#c9dceb] p-6 shadow-sm relative min-w-0">
         {loading && <Loader2 data-no-export aria-hidden="true" className="absolute right-5 top-5 w-4 h-4 text-[#1d5b90] animate-spin" />}
         <p data-no-export role="status" className="sr-only">{loading && !firstLoad ? 'Actualizando el gráfico…' : ''}</p>
         <div>
@@ -120,11 +164,24 @@ export function ChartView({ builder, menuLabel, onToast }) {
           ) : (
             <>
               <SeriesLegend result={r} chart={chart} seriesOrder={seriesOrder} />
-              <BuilderChart result={r} chart={chart} tall seriesOrder={seriesOrder} labelOrder={labelOrder} />
+              <BuilderChart result={r} chart={chart} tall share={share} units={config.units} seriesOrder={seriesOrder} labelOrder={labelOrder}
+                onPick={choose} picked={cell} />
+              {config.chart === 'donut' && !asTable && r.x_bounds && r.labels.length > MAX_SLICES && (
+                <p className="mt-3 text-xs text-[#56748d]">Son muchos rangos para un pastel: en la Gráfica de Barras se comparan mejor.</p>
+              )}
+              {config.chart === 'donut' && !asTable && !r.x_bounds && r.labels.length > MAX_SLICES && (
+                <p className="mt-3 text-xs text-[#56748d]">Las partes más pequeñas están juntas en «Otros» para que se entienda. En barras o en la tabla se ven todas.</p>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {cell && (
+        <GroupDetail fileId={fileId} builder={builder} mapping={mapping} indicators={indicators} cell={cell}
+          filters={filtersOf(cell.i, cell.j)} onClose={() => setPicked(null)} />
+      )}
+      {fresh && by && <ComparePanels fileId={fileId} builder={builder} by={by} share={share} indicators={indicators} />}
 
       {k && !error && (
         <div className="mt-5 bg-[#e6f0fa] border border-[#c9dceb] rounded-2xl p-5 flex items-start gap-3">
@@ -132,7 +189,7 @@ export function ChartView({ builder, menuLabel, onToast }) {
           <div className="text-sm text-[#23415e]">
             <p className="font-semibold text-[#10263c]">
               {k.additive
-                ? `«${r.labels[k.maxI]}» concentra la mayor proporción de registros.`
+                ? `«${r.labels[k.maxI]}» ${r.agg === 'sum' ? 'tiene la suma más alta' : 'concentra la mayor proporción de registros'}.`
                 : `«${r.labels[k.maxI]}» tiene el valor más alto (${r.y_label}: ${k.fv(k.maxV)}).`}
             </p>
             <p className="mt-1">
@@ -146,6 +203,8 @@ export function ChartView({ builder, menuLabel, onToast }) {
             ))}
             {r.suppressed > 0 && <p className="mt-1 text-xs text-[#56748d]">• {suppressedNote(r.suppressed)}</p>}
             {r.y_non_numeric > 0 && <p className="mt-1 text-xs text-[#56748d]">• {nonNumericNote(r.y_non_numeric, r.y_label)}</p>}
+            {r.impossible > 0 && <p className="mt-1 text-xs text-[#56748d]">• {impossibleNote(r.impossible)}</p>}
+            {warning && <p className="mt-1 text-xs text-[#7a4300]">• {warning}</p>}
           </div>
         </div>
       )}

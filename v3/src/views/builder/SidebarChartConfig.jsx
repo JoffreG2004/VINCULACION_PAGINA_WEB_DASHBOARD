@@ -1,49 +1,82 @@
-import { useId } from 'react';
-import { Layers, Plus, Ruler } from 'lucide-react';
+import { useId, useState } from 'react';
+import { Layers, Ruler, Wand2 } from 'lucide-react';
 import { AGG_LABELS } from '../../controllers/useChartBuilder';
-import { FilterRow, TYPE_HINT, smallCls } from './fields';
 import { UNION_LABEL, UNION_SHEET, isUnion } from '../../controllers/columnMatching';
-import { FILTER_LIMIT_TEXT, MAX_FILTERS, canAddFilter } from '../../controllers/filters';
+import { fieldKind } from '../../controllers/matrix';
+import {
+  CHART_NAME, CHART_WELLS, aggsFor, chartInSheet, chartWell, isOrdered, placeInChart, settle, sharesFor, swapAdvice,
+} from '../../controllers/chartRules';
+import { smallCls } from './fields';
+import { FieldList, FilterList, GHOST, MAIN, Said, Well } from './FieldPanel';
 
 /**
- * v3 · Menú lateral para armar el gráfico de Gráfica Pastel / Barras / Tendencia:
- * hoja, eje X, valor Y, dividir por, filtros, Top/orden y título.
- * El tipo de gráfico lo define la opción elegida, por eso no se muestra aquí.
+ * v7 · Panel de Gráfica Pastel / Barras / Líneas al estilo Power BI, igual que el de la matriz:
+ * los campos se arrastran (o se pulsan) a su lugar. Solo se ofrece lo que tiene sentido;
+ * si un campo no puede ir ahí se dice por qué y dónde va (reglas en controllers/chartRules.js).
  */
 
-const X_LABEL = {
-  donut: ['Categorías', '¿Qué partes ver?'],
-  bar: ['Eje X', '¿Qué comparar?'],
-  line: ['Eje X', 'Tiempo o rangos'],
+const HINTS = {
+  donut: { x: '¿Qué partes ver?', y: '¿Qué repartir?' },
+  bar: { x: '¿Qué grupos comparar?', y: '¿Qué medir?', series: 'Opcional · colores' },
+  line: { x: 'Fecha, edad o rangos', y: '¿Qué medir?', series: 'Opcional · colores' },
+};
+const GROUPS = {
+  donut: [['describe', 'Datos de la persona', 'van en Partes'], ['level', 'Rangos e indicadores', 'van en Partes'], ['measure', 'Mediciones', 'se parten en rangos']],
+  bar: [['describe', 'Datos de la persona', 'van en Eje X'], ['measure', 'Mediciones', 'van en Valor Y'], ['level', 'Rangos e indicadores', 'van en Dividir por']],
+  line: [['describe', 'Datos de la persona', 'en Eje X si tienen orden'], ['measure', 'Mediciones', 'van en Valor Y'], ['level', 'Rangos e indicadores', 'en Eje X']],
 };
 
-/** Rótulo de un control. Con `htmlFor` queda unido al control; con `id` nombra a un grupo. */
-function SideLabel({ children, hint, htmlFor, id }) {
-  const Tag = htmlFor ? 'label' : 'span';
-  return (
-    <div className="flex items-baseline justify-between gap-2 mb-1">
-      <Tag id={id} htmlFor={htmlFor} className="text-[12px] font-semibold text-[#10263c]">{children}</Tag>
-      {hint && <span className="text-[10.5px] text-[#56748d]">{hint}</span>}
-    </div>
-  );
-}
-
-export function SidebarChartConfig({ builder, chart, union = null, onOpenUnion, indicatorCount = 0, onOpenIndicators }) {
-  const { groups, columns, colsByName, config, update, setSheet, addFilter, updateFilter, removeFilter, title } = builder;
+export function SidebarChartConfig({
+  builder, chart, mapping, union = null, mappedRoles = 0, firstNote = '', onOpenMapping, onOpenUnion, indicatorCount = 0, onOpenIndicators, onGo,
+}) {
+  const { groups, columns, colsByName, config, update, setSheet, title } = builder;
   const uid = useId(); // une cada rótulo visible con su control
+  const [said, setSaid] = useState(firstNote ? { text: firstNote } : null); // { text, bad, fix, go, field }
   if (!config) return null;
   const id = (name) => `${uid}-${name}`;
-  const atLimit = !canAddFilter(config.filters);
-  const nums = columns.filter((c) => c.inferred_type === 'numeric');
-  const pctOk = config.y === 'count' || config.agg === 'sum';
-  const [xLabel, xHint] = X_LABEL[chart] || X_LABEL.bar;
+  const sheet = config.sheet_name;
+  const ctx = { sheet, mapping, columns };
+  const wells = CHART_WELLS[chart];
+  const kindOf = (c) => fieldKind(c, sheet, mapping);
+  const measured = colsByName[config.y];
+  const measurable = columns.filter((c) => c.inferred_type === 'numeric' && aggsFor(chart, c, sheet, mapping).length > 0);
+  const advice = swapAdvice(config, chart, kindOf(colsByName[config.x]), kindOf(measured));
+  const additive = config.y === 'count' || config.agg === 'sum';
+  const shares = additive ? sharesFor({ ...config, chart }) : [];
+  // «Top» y el orden solo aplican a grupos sin orden propio (ciudades, centros…), nunca a edades o rangos
+  const sortable = chart === 'bar' && !isOrdered(colsByName[config.x]);
+
+  const place = (well, name) => {
+    const r = placeInChart(config, chart, well, colsByName[name], ctx);
+    if (r.patch) update(r.patch);
+    setSaid({ text: r.message, bad: !r.patch, fix: r.fix, go: r.go, field: name });
+  };
+  const change = (patch) => {
+    const { notes } = settle({ ...config, ...patch }, chart, columns, ctx);
+    update(patch);
+    setSaid(notes.length ? { text: notes.join(' ') } : null);
+  };
+  const changeSheet = (next) => {
+    const patch = chartInSheet(config, groups.find((g) => g.sheet === next).columns, next, mapping);
+    setSheet(next);
+    update(patch);
+    setSaid(null);
+  };
+  const usedIn = (name) => Object.keys(wells).filter((w) => config[w] === name).map((w) => wells[w]);
+  const actions = !said ? [] : [
+    ...(said.fix ? [{ label: `Ponerlo en ${wells[said.fix]}`, run: () => place(said.fix, said.field) }] : []),
+    ...(said.go ? [{ label: `Verlo en ${CHART_NAME[said.go.chart]}`, run: () => onGo(said.go.chart, said.go.patch) }] : []),
+  ];
 
   return (
     <div className="mt-1.5 bg-white border border-[#c9dceb] rounded-xl p-3 space-y-3">
+      <button type="button" onClick={onOpenMapping} className={mappedRoles ? GHOST : MAIN}>
+        <Wand2 className="w-3.5 h-3.5" aria-hidden="true" /> {mappedRoles ? `Columnas mapeadas (${mappedRoles})` : 'Mapear columnas'}
+      </button>
       {groups.length > 1 && (
         <div>
-          <SideLabel htmlFor={id('hoja')}>Hoja</SideLabel>
-          <select id={id('hoja')} className={smallCls} value={config.sheet_name} onChange={(e) => setSheet(e.target.value)}>
+          <label htmlFor={id('hoja')} className="block mb-1 text-[12px] font-semibold text-[#10263c]">Hoja</label>
+          <select id={id('hoja')} className={smallCls} value={sheet} onChange={(e) => changeSheet(e.target.value)}>
             {groups.map((g) => <option key={g.sheet} value={g.sheet}>{g.sheet === UNION_SHEET ? UNION_LABEL : g.sheet}</option>)}
           </select>
           {isUnion(config) && union && (
@@ -53,96 +86,83 @@ export function SidebarChartConfig({ builder, chart, union = null, onOpenUnion, 
           )}
         </div>
       )}
-      {union?.available && (
-        <button type="button" onClick={onOpenUnion}
-          className="w-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium px-3 py-2 rounded-lg border border-[#c9dceb] bg-white text-[#1d5b90] hover:bg-[#f4f8fc] hover:border-[#1d5b90] transition-colors">
-          <Layers className="w-3.5 h-3.5" aria-hidden="true" /> Unir varias hojas
-        </button>
-      )}
-      {onOpenIndicators && (
-        <button type="button" onClick={onOpenIndicators}
-          title="Crea grupos a partir de un número (por ejemplo, 140 o más) o una razón entre dos columnas"
-          className="w-full inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium px-3 py-2 rounded-lg border border-[#c9dceb] bg-white text-[#1d5b90] hover:bg-[#f4f8fc] hover:border-[#1d5b90] transition-colors">
-          <Ruler className="w-3.5 h-3.5" aria-hidden="true" /> Indicadores{indicatorCount > 0 ? ` (${indicatorCount})` : ''}
-        </button>
-      )}
 
-      <div>
-        <SideLabel hint={xHint} htmlFor={id('x')}>{xLabel}</SideLabel>
-        <select id={id('x')} className={smallCls} value={config.x} onChange={(e) => update({ x: e.target.value })}>
-          {columns.map((c) => <option key={c.name} value={c.name}>{c.name}{TYPE_HINT[c.inferred_type]}</option>)}
-        </select>
-      </div>
-
-      <div>
-        <SideLabel hint="¿Qué medir?" htmlFor={id('y')}>Valor Y</SideLabel>
-        <select id={id('y')} className={smallCls} value={config.y} onChange={(e) => update({ y: e.target.value })}>
-          <option value="count">Cantidad de registros</option>
-          {nums.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-        </select>
-        {config.y !== 'count' && (
-          <select aria-label="Operación sobre el valor Y" className={`${smallCls} mt-1.5`} value={config.agg} onChange={(e) => update({ agg: e.target.value })}>
-            {Object.entries(AGG_LABELS).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-          </select>
-        )}
-        <label className={`mt-1.5 flex items-center gap-2 text-[12px] text-[#23415e] ${pctOk ? 'cursor-pointer' : 'opacity-40 pointer-events-none'}`}>
-          <input type="checkbox" className="accent-[#1d5b90] w-3.5 h-3.5" checked={config.pct} onChange={(e) => update({ pct: e.target.checked })} />
-          Mostrar en porcentaje
-        </label>
-      </div>
-
-      {chart !== 'donut' && (
-        <div>
-          <SideLabel hint="Leyenda · colores" htmlFor={id('serie')}>Dividir por</SideLabel>
-          <select id={id('serie')} className={smallCls} value={config.series} onChange={(e) => update({ series: e.target.value })}>
-            <option value="">(Ninguno)</option>
-            {columns.filter((c) => c.name !== config.x).map((c) => <option key={c.name} value={c.name}>{c.name}{TYPE_HINT[c.inferred_type]}</option>)}
-          </select>
-        </div>
-      )}
-
-      <div role="group" aria-labelledby={id('filtros')}>
-        <SideLabel id={id('filtros')} hint={config.filters.length ? `${config.filters.length} de ${MAX_FILTERS}` : 'Opcional'}>Filtros</SideLabel>
-        <div className="space-y-2">
-          {config.filters.map((f, i) => (
-            <FilterRow key={f.id} f={f} index={i} columns={columns} colsByName={colsByName} stacked
-              onChange={(patch) => updateFilter(f.id, patch)} onRemove={() => removeFilter(f.id)} />
-          ))}
-        </div>
-        {/* Al llegar al máximo el botón sigue a la vista y con foco, pero no agrega: se explica por qué */}
-        <button type="button" onClick={atLimit ? undefined : addFilter}
-          aria-disabled={atLimit} aria-describedby={atLimit ? id('limite') : undefined}
-          className={`mt-1.5 text-[13px] font-semibold inline-flex items-center gap-1 ${atLimit ? 'text-[#56748d] cursor-not-allowed' : 'text-[#1d5b90] hover:underline'}`}>
-          <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Agregar filtro
-        </button>
-        {atLimit && (
-          <p id={id('limite')} role="status" className="mt-1 text-[11.5px] text-[#7a4300] break-words">{FILTER_LIMIT_TEXT}</p>
+      <div className="space-y-2">
+        <Well label={wells.x} hint={HINTS[chart].x} value={config.x} options={chart === 'line' ? columns.filter((c) => isOrdered(c) || c.name === config.x) : columns}
+          onPick={(v) => place('x', v)} onDropField={(v) => place('x', v)} />
+        <Well label={wells.y} hint={HINTS[chart].y} value={config.y === 'count' ? '' : config.y} options={measurable} empty="Cantidad de registros"
+          onPick={(v) => (v ? place('y', v) : change({ y: 'count' }))} onDropField={(v) => place('y', v)} onClear={() => change({ y: 'count' })}>
+          {config.y !== 'count' && (
+            <select aria-label={`Operación sobre ${wells.y}`} className={`${smallCls} mt-1.5`} value={config.agg} onChange={(e) => change({ agg: e.target.value })}>
+              {aggsFor(chart, measured, sheet, mapping).map((v) => <option key={v} value={v}>{AGG_LABELS[v]}</option>)}
+            </select>
+          )}
+        </Well>
+        {wells.series && (
+          <Well label={wells.series} hint={HINTS[chart].series} value={config.series} options={columns.filter((c) => c.name !== config.x)} empty="(Ninguno)"
+            onPick={(v) => (v ? place('series', v) : change({ series: '' }))} onDropField={(v) => place('series', v)} onClear={() => change({ series: '' })} />
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <SideLabel htmlFor={id('top')}>Mostrar</SideLabel>
-          <select id={id('top')} className={smallCls} value={config.top} onChange={(e) => update({ top: Number(e.target.value) })}>
-            <option value={0}>Todos</option>
-            {[5, 8, 10, 15, 20].map((n) => <option key={n} value={n}>Top {n}</option>)}
-          </select>
-        </div>
-        <div>
-          <SideLabel htmlFor={id('orden')}>Orden</SideLabel>
-          <select id={id('orden')} className={smallCls} value={config.order} onChange={(e) => update({ order: e.target.value })}>
-            <option value="">Automático</option>
-            <option value="desc">Mayor a menor</option>
-            <option value="asc">Menor a mayor</option>
-            <option value="natural">Natural</option>
-          </select>
-        </div>
+      <div aria-live="polite">
+        {advice ? (
+          <Said bad text={advice} actions={[{
+            label: 'Ponerlos bien',
+            run: () => { update({ x: config.y, y: config.x, agg: 'mean' }); setSaid({ text: 'Listo: cada campo quedó en su lugar.' }); },
+          }]} />
+        ) : said && <Said text={said.text} bad={said.bad} actions={actions} />}
       </div>
 
+      {shares.length > 0 && (
+        <div>
+          <label htmlFor={id('ver')} className="block mb-1 text-[12px] font-semibold text-[#10263c]">Ver como</label>
+          <select id={id('ver')} className={smallCls} value={config.pct ? 'all' : config.share || ''}
+            onChange={(e) => change({ pct: e.target.value === 'all', share: e.target.value === 'all' ? '' : e.target.value })}>
+            {shares.map(([v, t]) => <option key={v} value={v}>{v === '' && config.agg === 'sum' && config.y !== 'count' ? 'Suma' : t}</option>)}
+          </select>
+        </div>
+      )}
+
+      <FieldList columns={columns} kindOf={kindOf} groups={GROUPS[chart]} usedIn={usedIn}
+        onPick={(c, kind) => place(chartWell(chart, config, c, kind), c.name)} />
+      <FilterList builder={builder} />
+
+      {sortable && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor={id('top')} className="block mb-1 text-[12px] font-semibold text-[#10263c]">Mostrar</label>
+            <select id={id('top')} className={smallCls} value={config.top} onChange={(e) => update({ top: Number(e.target.value) })}>
+              <option value={0}>Todos</option>
+              {[5, 8, 10, 15, 20].map((n) => <option key={n} value={n}>Top {n}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={id('orden')} className="block mb-1 text-[12px] font-semibold text-[#10263c]">Orden</label>
+            <select id={id('orden')} className={smallCls} value={config.order} onChange={(e) => update({ order: e.target.value })}>
+              <option value="">Automático</option>
+              <option value="desc">Mayor a menor</option>
+              <option value="asc">Menor a mayor</option>
+              <option value="natural">Por nombre</option>
+            </select>
+          </div>
+        </div>
+      )}
+
       <div>
-        <SideLabel hint="Se genera solo" htmlFor={id('titulo')}>Título</SideLabel>
+        <div className="flex items-baseline justify-between gap-2 mb-1">
+          <label htmlFor={id('titulo')} className="text-[12px] font-semibold text-[#10263c]">Título</label>
+          <span className="text-[10.5px] text-[#56748d]">Se genera solo</span>
+        </div>
         <input id={id('titulo')} type="text" maxLength={90} className={smallCls} value={title}
           onChange={(e) => update({ title: e.target.value, titleEdited: !!e.target.value.trim(), ideaTitle: false })} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-2">
+        {union?.available && <button type="button" onClick={onOpenUnion} className={GHOST}><Layers className="w-3.5 h-3.5" aria-hidden="true" /> Unir varias hojas</button>}
+        <button type="button" onClick={onOpenIndicators} className={GHOST}
+          title="Crea grupos a partir de un número (por ejemplo, 140 o más) o una razón entre dos columnas">
+          <Ruler className="w-3.5 h-3.5" aria-hidden="true" /> Indicadores{indicatorCount > 0 ? ` (${indicatorCount})` : ''}
+        </button>
       </div>
     </div>
   );

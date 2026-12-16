@@ -1,6 +1,7 @@
 import { missingColumns } from './hiddenColumns';
 import { SHEET_FIELD, isUnion, unionSourceColumns } from './columnMatching';
 import { rootSources, sanitizeIndicators } from './indicators';
+import { sanitizeMapping } from './columnMapping';
 
 /**
  * v6 · «Mi tablero» que no se pierde al recargar. Reglas puras.
@@ -31,6 +32,12 @@ function sanitizeUnion(union = {}) {
   };
 }
 
+/** v7 · valores posibles de las columnas mapeadas: solo títulos y dos números. */
+function sanitizeLimits(limits) {
+  return Object.fromEntries(Object.entries(limits).slice(0, 40)
+    .filter(([k, v]) => k && Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)).map(([k, v]) => [text(k), v]));
+}
+
 /** Solo los campos de configuración; cualquier otro (resultados, filas) se descarta. */
 export function sanitizeConfig(config = {}) {
   return {
@@ -45,6 +52,9 @@ export function sanitizeConfig(config = {}) {
     top: Number(config.top) || 0,
     order: text(config.order, 20),
     pct: !!config.pct,
+    ...(['row', 'col', 'all'].includes(config.share) ? { share: config.share } : {}), // v7 · matriz en porcentaje
+    ...(config.limits && typeof config.limits === 'object' && Object.keys(config.limits).length ? { limits: sanitizeLimits(config.limits) } : {}),
+    ...(config.units?.x || config.units?.y ? { units: { x: text(config.units.x, 12), y: text(config.units.y, 12) } } : {}),
     filters: (Array.isArray(config.filters) ? config.filters : []).slice(0, 10).map((f) => ({
       col: text(f.col),
       op: text(f.op, 20),
@@ -67,7 +77,7 @@ const columnId = (sheet, name) => `${sheet}::${name}`;
 export function fileColumnNames(config) {
   const defs = config.indicators || [];
   const byName = Object.fromEntries(defs.map((d) => [d.name, d]));
-  return [...new Set(missingColumns(config, []).flatMap((n) => (byName[n] ? rootSources(byName[n], defs) : [n])))];
+  return [...new Set(missingColumns(config, []).flatMap((n) => (byName[n] ? rootSources(byName[n], defs, isUnion(config) ? null : config.sheet_name) : [n])))];
 }
 
 export function usedColumnIds(config) {
@@ -140,8 +150,12 @@ function cleanRecord(raw) {
     .filter((c) => c && typeof c === 'object' && c.config)
     .slice(0, MAX_CHARTS)
     .map((c, i) => ({ id: Number(c.id) || i + 1, title: text(c.title, 300), config: sanitizeConfig(c.config) }));
-  if (charts.length === 0 && indicators.length === 0) return null;
+  // v7 · qué columna es cada concepto en cada hoja (solo títulos)
+  const mapping = sanitizeMapping(raw.mapping);
+  const mapped = Object.keys(mapping).length > 0;
+  if (charts.length === 0 && indicators.length === 0 && !mapped) return null;
   return {
+    ...(mapped ? { mapping } : {}),
     ...(indicators.length ? { indicators } : {}),
     name: text(raw.name, 40),
     fileId: text(raw.fileId, 64),

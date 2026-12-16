@@ -18,6 +18,7 @@ from app.models.schemas import (
     PreviewResponse,
     CompareRequest,
     CompareSourcesRequest,
+    DeriveRequest,
     QueryRequest,
     IndicatorsRequest,
     UnionRequest,
@@ -39,6 +40,7 @@ from app.services.hidden_columns import (
 )
 from app.services.privacy import filter_sensitive_columns
 from app.services.query_engine import QueryError, query_session, query_union
+from app.services.derived_columns import DeriveError, derive_columns
 from app.services.indicators import build_indicators, indicator_columns_meta
 from app.services.sheet_union import build_union, describe_sheets, sheet_columns, union_columns_meta
 from app.services.session_store import (
@@ -342,6 +344,8 @@ async def describe_indicators(req: IndicatorsRequest) -> dict:
                     item["zero_division"] = item.get("zero_division", 0) + entry["zero_division"]
                     # por lugar ('' = hojas unidas): las mismas filas pueden contarse en una hoja y en la unión
                     item.setdefault("zero_division_by_place", {})[where] = entry["zero_division"]
+                if entry.get("out_of_range"):
+                    item.setdefault("out_of_range_by_place", {})[where] = entry["out_of_range"]
             else:
                 item["problems"].append({"where": where, "detail": entry["detail"]})
 
@@ -351,7 +355,7 @@ async def describe_indicators(req: IndicatorsRequest) -> dict:
             continue
         cols = sheet_columns(sheet, selection.columns)
         non_numeric = {c: int((sheet.columns_meta.get(c) or {}).get("excluded_non_numeric_count", 0) or 0) for c in cols}
-        extra, status = build_indicators(cols, definitions, non_numeric)
+        extra, status = build_indicators(cols, definitions, non_numeric, sheet.sheet_name)
         out["sheets"][sheet.sheet_name] = indicator_columns_meta(extra, len(sheet.raw_rows), sheet.sheet_name)
         note(sheet.sheet_name, status)
 
@@ -371,6 +375,23 @@ async def describe_indicators(req: IndicatorsRequest) -> dict:
         out["union"] = indicator_columns_meta(extra, union["rows"])
         note("", status)   # '' = hojas unidas
     return out
+
+
+@router.post("/derive")
+async def derive_mapped_columns(req: DeriveRequest) -> dict:
+    """v7 · Calcula «Estado de ayuno» a partir de la columna de última comida que el
+    usuario mapeó. Queda en la sesión en memoria como una columna más. Devuelve su
+    descripción, nunca los textos."""
+    session = session_store.get(req.file_id)
+    if session is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La sesión del archivo expiró o no existe. Vuelve a cargar el Excel.",
+        )
+    try:
+        return derive_columns(session, [i.model_dump() for i in req.items], _serialize_cell)
+    except DeriveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/union")

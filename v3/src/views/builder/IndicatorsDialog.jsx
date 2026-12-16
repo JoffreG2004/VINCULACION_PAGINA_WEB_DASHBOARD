@@ -381,7 +381,8 @@ function IndicatorList({ indicators, status, sheetKey, sheetLabel, onEdit, onRem
               )}
             </div>
             <div className="flex gap-1 shrink-0">
-              <button type="button" aria-label={`Editar ${d.name}`} title="Editar" className={ICON_BTN} onClick={() => onEdit(d)}><Pencil className="w-3.5 h-3.5" aria-hidden="true" /></button>
+              {/* los rangos de salud salen del mapeo: se cambian ahí o en config/healthRanges.js */}
+              {d.type !== 'grade' && <button type="button" aria-label={`Editar ${d.name}`} title="Editar" className={ICON_BTN} onClick={() => onEdit(d)}><Pencil className="w-3.5 h-3.5" aria-hidden="true" /></button>}
               <button type="button" aria-label={`Quitar ${d.name}`} title="Quitar" className={ICON_BTN} onClick={() => onRemove(d)}><Trash2 className="w-3.5 h-3.5" aria-hidden="true" /></button>
             </div>
           </li>

@@ -194,6 +194,19 @@ export function useColumnSelection() {
     [availableColumns]
   );
 
+  // v7 · lo que pide un mapeo: elegir las columnas mapeadas y poner al día las que
+  // calculó el servidor (`derivedName`; las que ya no correspondan se quitan)
+  const syncMapped = useCallback((ids, derived = [], derivedName = '') => {
+    const wanted = new Set(ids);
+    const old = (c) => c.name === derivedName;
+    setAvailableColumns((prev) => prev.filter((c) => !wanted.has(c.id) && !old(c)));
+    setSelectedColumns((prev) => [
+      ...prev.filter((c) => !old(c)),
+      ...availableColumns.filter((c) => wanted.has(c.id) && !old(c)).map((c) => ({ ...c, checked: false })),
+      ...derived.map((c) => ({ ...c, checked: false })),
+    ]);
+  }, [availableColumns]);
+
   const moveIdsToAvailable = useCallback(
     (ids) => {
       const idSet = new Set(ids);
@@ -328,6 +341,7 @@ export function useColumnSelection() {
     moveAllToAvailable,
     moveIdsToSelected,
     moveIdsToAvailable,
+    syncMapped,
     applyHiddenColumns,
     restoreSelection,
     checkedAvailableCount,

@@ -36,6 +36,25 @@ con las mejoras pedidas encima. Su versión original queda intacta en `analisis-
 - **Sin internet:** las tipografías van dentro del proyecto (`@fontsource`), así que la app no pide nada a servidores externos.
 - Se quitó `"*"` de CORS, se limitó el archivo a 10 MB y los errores ya no muestran detalles internos.
 
+## Mapeo, matriz X / Y y rangos de salud (v7)
+
+- **Mapear columnas**: en cada hoja se indica qué columna es la edad, la presión, la glicemia, etc. Sirve para
+  cualquier Excel: la app sugiere por el título y el usuario confirma. Solo se recuerdan los títulos confirmados.
+- **Matriz X / Y** (opción 4): campos que se arrastran o se pulsan hacia Filas, Columnas y Valores. Avisa si están al
+  revés y no deja poner un texto en Valores. Tocar una celda muestra quiénes son; «Comparar por» repite la matriz por grupo.
+- **Pastel, Barras y Líneas** usan el mismo panel de campos. Las reglas están en `src/controllers/chartRules.js`: no se suman
+  edades ni presiones, un pastel no reparte promedios, una línea necesita un eje con orden, y no se mide un campo contra sí
+  mismo. Las barras parten de cero; una línea de promedios se acerca y lo avisa. Cada eje dice qué mide y en qué unidad, y arriba se explica cómo leerlo con un ejemplo.
+  Tocar un grupo muestra quiénes son, y «Comparar por» repite el gráfico con la misma escala.
+- Un valor imposible de una columna mapeada (glicemia 0) queda sin dato y se avisa cuántos hay.
+- **Indicio de diabetes** (menú «Salud»): barras con el porcentaje de personas con posible diabetes por edad, ubicación, presión
+  (140/90), sexo e IMC; también con prediabetes, glicemia promedio y presión alta. Cortes del MSP (2017) y la ADA (2026), en
+  `src/config/healthRanges.js`. Avisa si hay pocos casos o si casi nadie estaba en ayunas. No diagnostica.
+  Al entrar al dashboard con un Excel que parece de salud, se abre solo «Mapear columnas» para confirmar las sugerencias.
+- **Rangos de salud**: presión (MSP Ecuador, 2019), indicio de diabetes por glicemia y ayuno (ADA 2026) e IMC (OMS).
+  Son indicios, no diagnósticos. Los cortes se cambian en `src/config/healthRanges.js`.
+- El texto de la última comida se reduce en el servidor a «Estado de ayuno»; los textos no salen de ahí por esa vía.
+
 ## Archivos nuevos / modificados
 
 | Archivo | Cambio |
