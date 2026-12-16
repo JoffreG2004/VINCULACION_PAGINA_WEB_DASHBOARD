@@ -7,7 +7,7 @@ import { UNION_LABEL, UNION_SHEET } from '../../controllers/columnMatching';
 import { columnOfRole } from '../../controllers/columnMapping';
 import {
   MIN_SOLID, asBarChart, axisTicks, countOf, defaultRiskSheet, fastingNote, isScarce, measuresFor, overviewQueries,
-  riskBase, riskFields, riskGroups, riskQueries, riskRows, riskVerdict,
+  riskBase, riskFields, riskGroups, riskQueries, riskRows, riskVerdict, twoColumns,
 } from '../../controllers/diabetesRisk';
 import { exportChartPng } from './exportPng';
 import { smallCls } from './fields';
@@ -36,9 +36,9 @@ function Bars({ field, measure, rows, ticks, top }) {
   const unit = measure.mean ? '' : ' %';
   const end = ticks[ticks.length - 1];
   return (
-    <div>
+    <div className="grow flex flex-col">
       <p className="flex items-center gap-2 text-[12.5px] font-semibold text-[#10263c]"><span className={CHIP}>Eje Y ↓</span>{field.axis}</p>
-      <ul className="mt-2 border-l border-[#8fb0cb]">
+      <ul className="mt-2 grow flex flex-col justify-around border-l border-[#8fb0cb]">
         {rows.map((r) => {
           const said = r.flag === 'few' ? `menos de 3 casos, de ${people(r.people)}`
             : measure.mean ? `${fmtNum(r.value, 1)} mg/dL, ${people(r.people)}`
@@ -197,11 +197,13 @@ export function DiabetesView({ fileId, fileName, groups, mapping, mapped, indica
             )}
           </div>
 
-          <div ref={ref} aria-busy={loading} className="mt-3 -mb-5 gap-5 lg:columns-2">
-            {panels.map(({ field, rows, error }) => {
+          <div ref={ref} aria-busy={loading} className="mt-3 flex flex-col gap-5 lg:grid lg:grid-cols-2">
+            {twoColumns(panels).map((column, k) => (
+            <div key={k} className="contents lg:flex lg:flex-col lg:gap-5 lg:min-w-0">
+            {column.map(({ field, rows, error, order }) => {
               const verdict = rows && riskVerdict(rows, measure);
               return (
-                <section key={field.key} aria-labelledby={`${uid}-${field.key}`} className={`${CARD} p-5 mb-5 break-inside-avoid`}>
+                <section key={field.key} aria-labelledby={`${uid}-${field.key}`} style={{ order }} className={`${CARD} p-5 flex flex-col lg:last:grow`}>
                   <div className="flex items-start justify-between gap-3">
                     <h2 id={`${uid}-${field.key}`} className="text-[15px] font-bold text-[#10263c]">{measure.label} · {field.title}</h2>
                     {field.chartX && (
@@ -222,10 +224,12 @@ export function DiabetesView({ fileId, fileName, groups, mapping, mapped, indica
                 </section>
               );
             })}
+            </div>
+            ))}
           </div>
 
           {scarce.length > 0 && (
-            <p className="mt-5 text-[12.5px] text-[#56748d]">
+            <p className="mt-3 text-[12.5px] text-[#56748d]">
               No se muestra {scarce.map((p) => p.field.title).join(' ni ')}: casi ninguna persona tiene ese dato en esta selección.
             </p>
           )}

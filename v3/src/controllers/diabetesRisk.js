@@ -138,8 +138,8 @@ export function riskRows(total, part, measure, field) {
   return [...rows].sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || b.people - a.people);
 }
 
-/** ¿Casi nadie tiene ese dato? (sexo e IMC faltan en muchas hojas): ese gráfico no aporta y se dice aparte. */
-export const isScarce = (rows, field) => (field.key === 'sexo' || field.key === 'imc') && rows.every((r) => r.people < MIN_SOLID);
+/** ¿No queda ningún grupo que mostrar? (sexo e IMC faltan en muchas hojas): se dice aparte. Con pocas personas sí se muestra, en barra clara. */
+export const isScarce = (rows, field) => (field.key === 'sexo' || field.key === 'imc') && rows.length === 0;
 
 /** Margen de un porcentaje (intervalo de Wilson al 95 %). */
 export function margin(cases, people) {
@@ -172,6 +172,18 @@ export function riskVerdict(rows, measure) {
   const solid = !hidden && rest.length > 0
     && margin(top.cases, top.people)[0] > margin(rest.reduce((a, r) => a + r.cases, 0), rest.reduce((a, r) => a + r.people, 0))[1];
   return { kind: 'top', top, hidden, solid };
+}
+
+/** Reparte las tarjetas en dos columnas: cada una va a la más corta, para que no queden huecos. */
+export function twoColumns(panels) {
+  const cols = [[], []];
+  const height = [0, 0];
+  panels.forEach((panel, order) => {
+    const k = height[1] < height[0] ? 1 : 0;
+    cols[k].push({ ...panel, order });
+    height[k] += 4 + (panel.rows?.length || 1);
+  });
+  return cols;
 }
 
 /** Marcas del eje, en números redondos; las mismas para todos los gráficos de la vista. La última es el fin del eje. */

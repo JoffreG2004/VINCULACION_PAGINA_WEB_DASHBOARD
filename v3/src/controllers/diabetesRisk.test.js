@@ -4,7 +4,7 @@ import { SHEET_FIELD, UNION_SHEET } from './columnMatching';
 import { healthIndicators, suggestMapping } from './columnMapping';
 import {
   MEASURES, asBarChart, axisTicks, countOf, defaultRiskSheet, fastingNote, hasGlucose, isScarce, margin, measuresFor,
-  riskBase, riskFields, riskIndicators, riskQueries, riskRows, riskVerdict,
+  riskBase, riskFields, riskIndicators, riskQueries, riskRows, riskVerdict, twoColumns,
 } from './diabetesRisk';
 
 const num = (name) => ({ name, inferred_type: 'numeric' });
@@ -73,11 +73,18 @@ describe('filas y conclusión', () => {
     expect(riskRows(total, res([['Este', 9]]), DIABETES, AGE).map((r) => r.label)).toEqual(['Sur', 'Norte', 'Este', 'Chico']);
   });
 
-  it('sexo o IMC casi vacíos no se dibujan; los demás grupos sí', () => {
-    expect(isScarce([{ people: 4 }, { people: 6 }], { key: 'imc' })).toBe(true);
+  it('sexo o IMC sin grupos no se dibujan; con pocas personas sí', () => {
+    expect(isScarce([{ people: 4 }, { people: 6 }], { key: 'imc' })).toBe(false);
     expect(isScarce([], { key: 'sexo' })).toBe(true);
     expect(isScarce([{ people: 4 }, { people: 60 }], { key: 'sexo' })).toBe(false);
     expect(isScarce([], { key: 'edad' })).toBe(false);
+  });
+
+  it('las tarjetas llenan el hueco que deja una larga, sin perder ninguna', () => {
+    const card = (id, n) => ({ id, rows: Array(n).fill({}) });
+    const ids = (list) => twoColumns(list).map((c) => c.map((p) => p.id));
+    expect(ids([card('edad', 3), card('lugar', 9), card('presion', 2), card('imc', 2)])).toEqual([['edad', 'presion', 'imc'], ['lugar']]);
+    expect(ids([card('edad', 4), card('lugar', 3), card('presion', 2), card('sexo', 2)])).toEqual([['edad', 'sexo'], ['lugar', 'presion']]);
   });
 
   it('si la lista venía recortada, lo que falta no se da por cero', () => {
