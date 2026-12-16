@@ -197,11 +197,11 @@ export function DiabetesView({ fileId, fileName, groups, mapping, mapped, indica
             )}
           </div>
 
-          <div ref={ref} aria-busy={loading} className="mt-3 grid gap-5 lg:grid-cols-2 items-start">
+          <div ref={ref} aria-busy={loading} className="mt-3 -mb-5 gap-5 lg:columns-2">
             {panels.map(({ field, rows, error }) => {
               const verdict = rows && riskVerdict(rows, measure);
               return (
-                <section key={field.key} aria-labelledby={`${uid}-${field.key}`} className={`${CARD} p-5`}>
+                <section key={field.key} aria-labelledby={`${uid}-${field.key}`} className={`${CARD} p-5 mb-5 break-inside-avoid`}>
                   <div className="flex items-start justify-between gap-3">
                     <h2 id={`${uid}-${field.key}`} className="text-[15px] font-bold text-[#10263c]">{measure.label} · {field.title}</h2>
                     {field.chartX && (
@@ -225,7 +225,7 @@ export function DiabetesView({ fileId, fileName, groups, mapping, mapped, indica
           </div>
 
           {scarce.length > 0 && (
-            <p className="mt-3 text-[12.5px] text-[#56748d]">
+            <p className="mt-5 text-[12.5px] text-[#56748d]">
               No se muestra {scarce.map((p) => p.field.title).join(' ni ')}: casi ninguna persona tiene ese dato en esta selección.
             </p>
           )}
