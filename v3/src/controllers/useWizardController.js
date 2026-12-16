@@ -53,6 +53,7 @@ export function useWizardController() {
         totalColumns: response.total_columns,
         totalRecords: response.total_records,
         hiddenColumns: response.hidden_columns || 0,
+        hiddenColumnsDetail: response.hidden_columns_detail || [],
         sheets: response.sheets,
       });
       setPreviewData(null);
@@ -72,6 +73,26 @@ export function useWizardController() {
     } finally {
       setIsUploading(false);
     }
+  }, []);
+
+  // v6 · retomar un archivo cuya sesión sigue viva en el servidor, sin volver a
+  // subirlo. `summary` es el mismo resumen que devuelve la carga.
+  const restoreSession = useCallback((summary) => {
+    setFileId(summary.file_id);
+    setFileInfo({
+      name: summary.file_name,
+      totalSheets: summary.total_sheets,
+      totalColumns: summary.total_columns,
+      totalRecords: summary.total_records,
+      hiddenColumns: summary.hidden_columns || 0,
+      hiddenColumnsDetail: summary.hidden_columns_detail || [],
+      sheets: summary.sheets,
+    });
+    setPreviewData(null);
+    setChartData(null);
+    setSelectedChartTarget(null);
+    setActiveChartMenu(null);
+    setUploadError('');
   }, []);
 
   const loadPreviewAndAdvance = useCallback(
@@ -230,6 +251,7 @@ export function useWizardController() {
     goToStep,
     prevStep,
     handleFileUpload,
+    restoreSession,
     loadPreviewAndAdvance,
     loadMorePreviewRows,
     generateDashboard,

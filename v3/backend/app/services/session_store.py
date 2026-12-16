@@ -6,6 +6,22 @@ from typing import Any, Optional
 
 
 @dataclass
+class HiddenColumnData:
+    """Columna que el filtro de datos personales ocultó. Vive solo en la sesión
+    en memoria: ningún endpoint la entrega mientras `enabled` sea False."""
+    column_id: str                 # identificador opaco que usa el navegador
+    name: str                      # título que puede mostrarse
+    reason: str                    # motivo en lenguaje simple
+    columns: list[str]             # título real + columnas calculadas a partir de ella
+    meta: dict[str, dict[str, Any]]
+    cleaned: dict[str, list[Any]]  # valores ya limpios y tipados
+    row_values: dict[str, list[Any]]  # valores por fila para la vista previa
+    level: str = "identity"        # "normal" o "identity" (pide confirmación reforzada)
+    group: str = ""                # clave opaca: la misma columna en otras hojas la comparte
+    enabled: bool = False
+
+
+@dataclass
 class ParsedSheetData:
     sheet_name: str
     header_row: int
@@ -15,6 +31,10 @@ class ParsedSheetData:
     columns_meta: dict[str, dict[str, Any]]
     raw_rows: list[dict[str, Any]]
     cleaned_columns: dict[str, list[Any]]
+    # v6: columnas ocultas por defecto (por identificador) y orden original de
+    # todas las columnas de la hoja, para devolver cada una a su lugar.
+    hidden: dict[str, HiddenColumnData] = field(default_factory=dict)
+    full_order: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -24,6 +44,10 @@ class ParsedWorkbookSession:
     created_at: float
     sheets: dict[str, ParsedSheetData] = field(default_factory=dict)
     sheet_order: list[str] = field(default_factory=list)
+    # v6: hojas cuyas columnas quedaron todas ocultas (no participan en nada
+    # hasta que el usuario habilite alguna) y orden original de todas las hojas.
+    pending_sheets: dict[str, ParsedSheetData] = field(default_factory=dict)
+    all_sheet_order: list[str] = field(default_factory=list)
 
 
 class SessionStore:
@@ -60,6 +84,12 @@ class SessionStore:
                 # Refresh sliding TTL on active access
                 session.created_at = time.time()
             return session
+
+    def exists(self, file_id: str) -> bool:
+        """Indica si la sesión sigue viva, sin renovar su tiempo de vida."""
+        with self._lock:
+            self._cleanup_expired()
+            return file_id in self._store
 
     def delete(self, file_id: str) -> None:
         with self._lock:

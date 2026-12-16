@@ -12,7 +12,6 @@ import {
   AlertCircle,
   Loader2,
   GripVertical,
-  ShieldCheck,
   Layers,
   ListPlus,
   PackagePlus,
@@ -21,6 +20,7 @@ import {
   X,
   CheckCircle2,
 } from 'lucide-react';
+import { EnabledBadge, HiddenColumnsNotice } from './HiddenColumnsNotice';
 
 /**
  * Paso 2 · Selección de columnas (v3: diseño renovado + arrastrar y soltar).
@@ -74,6 +74,7 @@ function ColumnRow({ col, side, onToggle, onDragStart, onDragEnd, onMoveOne }) {
         <span className={`truncate ${col.checked ? 'font-medium' : ''}`}>{col.name}</span>
       </button>
       <span className="flex items-center gap-1.5 shrink-0">
+        {col.enabledByUser && <EnabledBadge personalData={col.personalData} />}
         {col.is_derived && (
           <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#f5f9fd] border border-[#c9dceb] text-[#56748d]">Derivada</span>
         )}
@@ -173,7 +174,7 @@ function DropOverlay({ show, text }) {
   );
 }
 
-export function SelectColumnsView({ fileInfo, columnState, isLoadingPreview, previewError, onBack, onNext }) {
+export function SelectColumnsView({ fileInfo, columnState, hiddenColumns, isLoadingPreview, previewError, onBack, onNext }) {
   const {
     sheetMetaByName, availableColumns, selectedColumns, groupedAvailable, groupedSelected, searchQuery, setSearchQuery,
     openAvailableSheets, openSelectedSheets, toggleAvailableSheet, toggleSelectedSheet, toggleAvailableSheetCheckAll,
@@ -246,13 +247,7 @@ export function SelectColumnsView({ fileInfo, columnState, isLoadingPreview, pre
             <Layers className="w-3.5 h-3.5 text-[#1d5b90]" />
             {fileInfo.totalSheets} {fileInfo.totalSheets === 1 ? 'hoja' : 'hojas'} · {fileInfo.totalColumns} columnas
           </span>
-          {fileInfo.hiddenColumns > 0 && (
-            <span title="Nombres, cédulas, teléfonos y similares no se cargan"
-              className="bg-[#e4f5ef] text-[#0b7a5a] px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {fileInfo.hiddenColumns} {fileInfo.hiddenColumns === 1 ? 'columna con datos personales oculta' : 'columnas con datos personales ocultas'}
-            </span>
-          )}
+          <HiddenColumnsNotice count={fileInfo.hiddenColumns} detail={fileInfo.hiddenColumnsDetail} state={hiddenColumns} />
         </div>
         <div className="mt-4 flex items-center gap-2.5 text-xs text-[#23415e] bg-[#f5f9fd] border border-[#dbe7f1] rounded-xl px-3.5 py-2.5">
           <Hand className="w-4 h-4 text-[#1d5b90] shrink-0" />

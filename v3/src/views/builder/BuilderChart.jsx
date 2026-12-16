@@ -49,7 +49,7 @@ function TipBox({ active, payload, label, fv, multi }) {
 }
 
 export function SeriesLegend({ result, chart, seriesOrder }) {
-  if (!result || result.empty || result.series.length < 2 || chart === 'heatmap' || chart === 'table') return null;
+  if (!result || result.empty || result.all_suppressed || result.series.length < 2 || chart === 'heatmap' || chart === 'table') return null;
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5 mb-2">
       {result.series.map((s, i) => (
@@ -63,9 +63,10 @@ export function SeriesLegend({ result, chart, seriesOrder }) {
 }
 
 export function BuilderChart({ result, chart, compact = false, multicolor = true, animate = true, tall = false, seriesOrder, labelOrder }) {
-  if (!result || result.empty || !result.labels?.length) {
+  // Sin registros, o todos los grupos ocultos por ser muy pequeños: se explica en vez de dibujar un gráfico vacío
+  if (!result || result.empty || result.all_suppressed || !result.labels?.length) {
     return (
-      <div className={`flex items-center justify-center text-center text-sm text-[#56748d] ${compact ? 'h-[120px]' : 'min-h-[320px]'}`}>
+      <div role="status" className={`flex items-center justify-center text-center text-sm text-[#56748d] px-6 ${compact ? 'h-[120px]' : 'min-h-[320px]'}`}>
         {result?.message || 'No hay datos para mostrar con esta configuración.'}
       </div>
     );
@@ -196,7 +197,8 @@ export function BuilderChart({ result, chart, compact = false, multicolor = true
 
 function DataTable({ result, fv }) {
   return (
-    <div className="overflow-auto max-h-[420px] border border-[#cfe0ed] rounded-xl">
+    <div data-export-expand tabIndex={0} role="region" aria-label="Tabla de datos del gráfico"
+      className="overflow-auto max-h-[420px] border border-[#cfe0ed] rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1d5b90]">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-[#f5f9fd]">
           <tr>

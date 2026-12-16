@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FileSpreadsheet, Loader2, Table2, Rows3, Columns3 } from 'lucide-react';
 
 /**
@@ -80,9 +80,10 @@ function SheetTable({ sheet, loadingMoreSheet, onLoadMore }) {
   );
 }
 
-export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoadMore, onBack, onGenerateDashboard }) {
+export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoadMore, onBack, onGenerateDashboard, returning = false }) {
   const sheets = previewData?.sheets_preview || [];
   const [activeName, setActiveName] = useState(sheets[0]?.sheet_name);
+  const uid = useId(); // con varios análisis abiertos hay una vista previa por cada uno
   if (!previewData) return null;
   const active = sheets.find((s) => s.sheet_name === activeName) || sheets[0];
 
@@ -90,7 +91,7 @@ export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoa
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + sheets.length) % sheets.length;
     setActiveName(sheets[next].sheet_name);
-    document.getElementById(`tab-${next}`)?.focus();
+    document.getElementById(`${uid}tab-${next}`)?.focus();
   };
 
   return (
@@ -120,8 +121,8 @@ export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoa
             {sheets.map((sheet, idx) => {
               const on = sheet.sheet_name === active.sheet_name;
               return (
-                <button key={sheet.sheet_name} id={`tab-${idx}`} type="button" role="tab" aria-selected={on}
-                  aria-controls="sheet-panel" tabIndex={on ? 0 : -1}
+                <button key={sheet.sheet_name} id={`${uid}tab-${idx}`} type="button" role="tab" aria-selected={on}
+                  aria-controls={`${uid}sheet-panel`} tabIndex={on ? 0 : -1}
                   onClick={() => setActiveName(sheet.sheet_name)} onKeyDown={(e) => onTabKey(e, idx)}
                   className={`shrink-0 flex items-center gap-2.5 px-4 py-2.5 rounded-t-xl border text-sm transition-colors ${
                     on
@@ -137,7 +138,7 @@ export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoa
               );
             })}
           </div>
-          <div id="sheet-panel" role="tabpanel" aria-labelledby={`tab-${sheets.indexOf(active)}`}>
+          <div id={`${uid}sheet-panel`} role="tabpanel" aria-labelledby={`${uid}tab-${sheets.indexOf(active)}`}>
             <SheetTable sheet={active} loadingMoreSheet={loadingMoreSheet} onLoadMore={onLoadMore} />
           </div>
         </div>
@@ -151,7 +152,7 @@ export function PreviewDataView({ fileInfo, previewData, loadingMoreSheet, onLoa
         <p className="text-sm text-[#56748d] hidden sm:block">El análisis incluirá todos los registros válidos de {fileInfo.name}.</p>
         <button type="button" onClick={onGenerateDashboard}
           className="bg-[#1d5b90] hover:bg-[#123b61] text-white px-6 py-2.5 rounded-lg font-medium text-sm transition-colors">
-          Generar Dashboard
+          {returning ? 'Volver al Dashboard' : 'Generar Dashboard'}
         </button>
       </div>
     </section>
